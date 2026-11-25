@@ -1,0 +1,51 @@
+using Yarp.ReverseProxy.Configuration;
+using Yarp.ReverseProxy.Forwarder;
+
+namespace Zion.AppGateway;
+
+/// <summary>
+/// Dev and QA share one gateway. Routes in routes.dev.json / routes.qa.json use the production
+/// paths and carry Metadata "Environment" ("dev" or "qa"). This filter decides how a request
+/// picks its environment:
+/// <list type="bullet">
+/// <item>Gateway:Hosts:{env} empty (default): the environment becomes the first path segment,
+/// e.g. /dev/shop/app/ and /qa/shop/app/.</item>
+/// <item>Gateway:Hosts:{env} set: the route matches that host name and keeps the production path,
+/// e.g. https://{dev host}/shop/app/.</item>
+/// </list>
+/// It also gives every cluster Gateway:BackendTimeout unless the cluster sets its own.
+/// </summary>
+public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyConfigFilter
+{
+    public const string EnvironmentKey = "Environment";
+
+    public ValueTask<ClusterConfig> ConfigureClusterAsync(ClusterConfig cluster, CancellationToken cancel)
+    {
+        var timeout = configuration.GetValue<TimeSpan?>("Gateway:BackendTimeout");
+        if (timeout is null || cluster.HttpRequest?.ActivityTimeout is not null)
+        {
+            return new(cluster);
+        }
+
+        var request = (cluster.HttpRequest ?? ForwarderRequestConfig.Empty) with { ActivityTimeout = timeout };
+        return new(cluster with { HttpRequest = request });
+    }
+
+    public ValueTask<RouteConfig> ConfigureRouteAsync(RouteConfig route, ClusterConfig? cluster, CancellationToken cancel)
+    {
+        if (route.Metadata is null
+            || !route.Metadata.TryGetValue(EnvironmentKey, out var environment)
+            || string.IsNullOrWhiteSpace(environment)
+            || string.IsNullOrEmpty(route.Match.Path))
+        {
+            return new(route);
+        }
+
+        var host = configuration[$"Gateway:Hosts:{environment}"];
+        var match = string.IsNullOrWhiteSpace(host)
+            ? route.Match with { Path = $"/{environment}{route.Match.Path}" }
+            : route.Match with { Hosts = [host] };
+
+        return new(route with { Match = match });
+    }
+}

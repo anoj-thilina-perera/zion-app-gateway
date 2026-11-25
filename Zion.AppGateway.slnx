@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Zion.AppGateway/Zion.AppGateway.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Zion.AppGateway.Tests/Zion.AppGateway.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,128 @@
+# Zion App Gateway
+
+A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
+
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing. It doesn't check tokens, limit requests, cache responses or include a web application firewall yet, so your backends still have to handle sign-in and access themselves.
+
+## How dev and QA are told apart
+
+| Mode | Example URLs | When to use it |
+| --- | --- | --- |
+| **Path** (default) | `https://<gateway>/dev/shop/app/`<br>`https://<gateway>/qa/shop/app/` | Works with a single address, such as the default `azurewebsites.net` one |
+| **Host** | `https://<dev host>/shop/app/`<br>`https://<qa host>/shop/app/` | Needs one DNS name per environment. Paths are then exactly the same as production |
+
+**Limits of path mode:**
+
+- **Base href:** each UI's base href includes the environment: `/dev/shop/app/` in dev, `/qa/shop/app/` in QA and `/shop/app/` in production. If your pipeline promotes one build to every environment, it has to rewrite `<base href>` in `index.html` at deploy time.
+- **Shared origin:** dev and QA are on the same origin, so **cookies and localStorage are shared between them** in the same browser. A token or setting saved by dev can be picked up by QA. Use a separate browser profile for each environment.
+
+Host mode removes both limits. To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The route files don't change.
+
+## Routes
+
+The route files contain two example products, `shop` and `billing`. Replace them with your own. In path mode, the gateway puts `/dev` or `/qa` in front of these paths.
+
+| Path | Dev backend | QA backend |
+| --- | --- | --- |
+| `/shop/app/` | `shop-app-dev.example.com` | `shop-app-qa.example.com` |
+| `/shop/api/` | `shop-api-dev.example.com` | `shop-api-qa.example.com` |
+| `/billing/app/` | `billing-app-dev.example.com` | `billing-app-qa.example.com` |
+| `/billing/api/` | `billing-api-dev.example.com` | `billing-api-qa.example.com` |
+
+The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/healthz` returns the gateway's own status.
+
+## How it behaves
+
+- **Prefix stripped.** `/dev/shop/api/x` reaches the shop API as `/x`. Matching ignores case.
+- **UI paths redirect to a trailing slash.** `/dev/shop/app` gives a 301 to `/dev/shop/app/`, keeping the query string.
+- **Host header** is the backend's own host name, as App Service requires.
+- **Headers to the backend:** `X-Forwarded-For` (client IP), `X-Forwarded-Proto` (`https`), `X-Forwarded-Host` (gateway host) and `X-Forwarded-Prefix` (for example `/dev/shop/api`).
+- **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
+- **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
+- **WebSockets** work (turned on by the deploy script).
+
+## What each app needs to change
+
+1. **UI:** set the base href to its gateway path (path mode: `/dev/<product>/app/` or `/qa/<product>/app/`). Call the API on the same host, for example `/dev/<product>/api`.
+2. **CORS:** not needed when the UI and the API are both called through the gateway, because they're on the same origin.
+3. **.NET APIs** that build links, redirects or Swagger URLs: read the forwarded headers. This code trusts them from any caller, so first make sure the API can only be reached through the gateway.
+
+   ```csharp
+   builder.Services.Configure<ForwardedHeadersOptions>(o =>
+   {
+       o.ForwardedHeaders = ForwardedHeaders.All;
+       o.KnownIPNetworks.Clear();
+       o.KnownProxies.Clear();
+   });
+   app.UseForwardedHeaders();
+   app.Use((ctx, next) =>
+   {
+       if (ctx.Request.Headers.TryGetValue("X-Forwarded-Prefix", out var prefix))
+           ctx.Request.PathBase = prefix.ToString();
+       return next();
+   });
+   ```
+
+4. **Identity provider:** add the gateway URLs to the allowed redirect URIs.
+
+## Run it locally
+
+```powershell
+dotnet run --project src/Zion.AppGateway
+# http://localhost:5080/healthz
+# http://localhost:5080/dev/shop/app/  and  http://localhost:5080/qa/shop/app/
+```
+
+The example backends don't exist, so the two app URLs return a 502 until you put your own addresses in the route files.
+
+To try host mode locally (Chrome and Edge send `*.localhost` to your own machine):
+
+```powershell
+dotnet run --project src/Zion.AppGateway -- --Gateway:Hosts:dev=dev.localhost --Gateway:Hosts:qa=qa.localhost
+# http://dev.localhost:5080/shop/app/  and  http://qa.localhost:5080/shop/app/
+```
+
+To send one route to an API running on your machine, change that cluster's address to `http://localhost:<port>/` in your copy, and don't commit it.
+
+## Add a route
+
+Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Use the production path; the gateway adds the environment.
+
+```json
+"Routes": {
+  "dev-orders-api": {
+    "ClusterId": "dev-orders-api",
+    "Match": { "Path": "/orders/api/{**catch-all}" },
+    "Metadata": { "Environment": "dev" }
+  }
+},
+"Clusters": {
+  "dev-orders-api": { "Destinations": { "d1": { "Address": "https://<app host>/" } } }
+}
+```
+
+- For a UI route, add `"RedirectBarePath": "true"` to `Metadata`.
+- To forward the full path without stripping the prefix (for example Keycloak under `/auth`), add `"KeepPrefix": "true"`.
+- For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
+- For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
+- Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
+
+## Deploy to Azure App Service
+
+You need an existing Linux App Service plan, Basic or higher, because the script turns on Always On.
+
+```powershell
+az login
+.\deploy.ps1 -Subscription <subscription> -ResourceGroup <group> -AppName <app> -PlanName <plan>
+```
+
+The script runs the tests and publishes a Release build. If they don't exist, it creates the resource group and the web app on your plan. Every `az` call names the subscription, so your CLI's default subscription isn't used. It's safe to run again. It then sets Always On, WebSockets, HTTP/2, HTTPS only, TLS 1.2, FTPS off and `/healthz` as the health check path. Finally it zip-deploys the build and checks `/healthz`.
+
+- If the plan is in another resource group, add `-PlanResourceGroup`.
+- The default region is `southeastasia`. Change it with `-Location`.
+- To send telemetry to Application Insights, add the app setting `APPLICATIONINSIGHTS_CONNECTION_STRING`.
+
+## Before you use it in production
+
+- **Lock down the backends.** Anyone who knows a backend's address can still call it directly. Use VNet integration on the gateway and access restrictions on the backends. Outbound IP rules aren't enough, because every app on the same App Service plan shares the same outbound IPs.
+- **Set the trusted proxies outside App Service.** `Program.cs` accepts `X-Forwarded-For` from any sender. That works on App Service, whose front end adds the real client IP. Anywhere else, a client could fake its IP.
