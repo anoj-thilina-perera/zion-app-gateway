@@ -10,10 +10,11 @@ namespace Zion.AppGateway;
 /// and every route with the path it answers. Backend addresses are shown only in Development,
 /// because the page needs no login. Useful when a 502 leaves you guessing which backend is down.
 /// It also shows whether token checks are on and, per route, whether a token is required and set up.
+/// It also shows when the configuration in use was loaded and whether the last change was refused.
 /// </summary>
 public static class StatusPage
 {
-    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth)
+    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, ConfigState state)
     {
         var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
         var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
@@ -43,7 +44,32 @@ public static class StatusPage
               Token checks: {{TokenSummary(tokenAuth, routes)}} ·
               Backend timeout: {{config["Gateway:BackendTimeout"] ?? "default"}}</p>
             <!-- Auth: {{(tokenAuth.IsEnabled ? "on" : "off")}} -->
+            """);
 
+        if (state.Refused is { } refused)
+        {
+            html.Append($$"""
+                <p class="bad"><strong>The last configuration change was refused</strong> ({{refused.At.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC), so the gateway still uses the one from {{state.InUseSince.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC. The gateway's log says why.</p>
+                """);
+            if (env.IsDevelopment())
+            {
+                html.Append("<ul>");
+                foreach (var problem in refused.Problems)
+                {
+                    html.Append($"<li>{WebUtility.HtmlEncode(problem)}</li>");
+                }
+
+                html.Append("</ul>");
+            }
+        }
+        else
+        {
+            html.Append($$"""
+                <p class="meta">Configuration in use since {{state.InUseSince.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC.</p>
+                """);
+        }
+
+        html.Append("""
             <h2>Backends</h2>
             <table><thead><tr><th>Cluster</th><th>Backend</th><th>Health</th></tr></thead><tbody>
             """);

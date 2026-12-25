@@ -115,4 +115,9 @@ for ($i = 0; $i -lt 20; $i++) {
         Start-Sleep -Seconds 10
     }
 }
-throw "Gateway did not answer /healthz at https://$hostName"
+throw @"
+Gateway did not answer /healthz at https://$hostName
+A mistake in its configuration stops it at startup, and its log lists every problem:
+  az webapp log config --subscription $Subscription -g $ResourceGroup -n $AppName --docker-container-logging filesystem
+  az webapp log tail --subscription $Subscription -g $ResourceGroup -n $AppName
+"@

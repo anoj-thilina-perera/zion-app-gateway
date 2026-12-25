@@ -115,7 +115,7 @@ public sealed class FailureHandlingTests(BehaviourBackend backend) : IClassFixtu
     [Fact]
     public async Task The_reference_on_the_error_page_is_in_the_failed_requests_log_line()
     {
-        var messages = new ConcurrentQueue<string>();
+        var messages = new ConcurrentQueue<(LogLevel Level, string Message)>();
         using var factory = new BehaviourGatewayFactory(DeadBackend)
             .WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(new CollectingLoggerProvider(messages))));
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
@@ -125,7 +125,7 @@ public sealed class FailureHandlingTests(BehaviourBackend backend) : IClassFixtu
         var reference = WebUtility.HtmlDecode(
             Regex.Match(body, "Reference: <code>(.+?)</code>").Groups[1].Value);
 
-        var lines = messages.ToArray();
+        var lines = messages.Select(m => m.Message).ToArray();
         var matching = lines.Where(line => line.Contains(reference, StringComparison.Ordinal)).ToArray();
         Assert.Single(matching);
         Assert.Contains("/shop/api/x -> 502", matching[0]);
@@ -135,14 +135,14 @@ public sealed class FailureHandlingTests(BehaviourBackend backend) : IClassFixtu
     [Fact]
     public async Task Request_log_has_the_path_but_not_the_query_string()
     {
-        var messages = new ConcurrentQueue<string>();
+        var messages = new ConcurrentQueue<(LogLevel Level, string Message)>();
         using var factory = new BehaviourGatewayFactory(backend.Address)
             .WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(new CollectingLoggerProvider(messages))));
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
         await client.GetAsync("/shop/api/x?access_token=SECRET123");
 
-        var lines = messages.ToArray();
+        var lines = messages.Select(m => m.Message).ToArray();
         Assert.Contains(lines, line => line.Contains("/shop/api/x", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, line => line.Contains("SECRET123", StringComparison.Ordinal));
     }
@@ -172,27 +172,51 @@ public sealed class FailureHandlingTests(BehaviourBackend backend) : IClassFixtu
         Assert.DoesNotContain("did not answer", body);
     }
 
-    private sealed class CollectingLoggerProvider(ConcurrentQueue<string> messages) : ILoggerProvider
+    [Fact]
+    public async Task A_request_that_fails_while_its_route_is_picked_returns_500_and_is_logged()
     {
-        public ILogger CreateLogger(string categoryName) => new CollectingLogger(messages);
-
-        public void Dispose()
+        var messages = new ConcurrentQueue<(LogLevel Level, string Message)>();
+        var extra = new Dictionary<string, string?>
         {
-        }
+            ["ReverseProxy:Routes:bothA:ClusterId"] = "backend",
+            ["ReverseProxy:Routes:bothA:Match:Path"] = "/both/{**catch-all}",
+            ["ReverseProxy:Routes:bothA:Match:Headers:0:Name"] = "X-A",
+            ["ReverseProxy:Routes:bothA:Match:Headers:0:Mode"] = "Exists",
+            ["ReverseProxy:Routes:bothB:ClusterId"] = "backend",
+            ["ReverseProxy:Routes:bothB:Match:Path"] = "/both/{**catch-all}",
+            ["ReverseProxy:Routes:bothB:Match:Headers:0:Name"] = "X-B",
+            ["ReverseProxy:Routes:bothB:Match:Headers:0:Mode"] = "Exists",
+        };
+        using var factory = new BehaviourGatewayFactory(backend.Address, extra)
+            .WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(new CollectingLoggerProvider(messages))));
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
-        private sealed class CollectingLogger(ConcurrentQueue<string> messages) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/both/x");
+        request.Headers.Add("X-A", "1");
+        request.Headers.Add("X-B", "1");
+        var response = await client.SendAsync(request);
 
-            public bool IsEnabled(LogLevel logLevel) => true;
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("could not handle this request", body);
+        Assert.DoesNotContain("Ambiguous", body);
+        var reference = WebUtility.HtmlDecode(
+            Regex.Match(body, "Reference: <code>(.+?)</code>").Groups[1].Value);
 
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter) =>
-                messages.Enqueue(formatter(state, exception));
-        }
+        var errors = messages.Where(m => m.Level == LogLevel.Error).Select(m => m.Message).ToArray();
+        var matching = errors.Where(line => line.Contains("/both/x -> 500", StringComparison.Ordinal)).ToArray();
+        Assert.Single(matching);
+        // The original text has several lines, but a request gets one line in the log.
+        Assert.DoesNotContain("\n", matching[0]);
+        Assert.Contains(reference, matching[0]);
+
+        using var devFactory = new BehaviourGatewayFactory(backend.Address, extra)
+            .WithWebHostBuilder(b => b.UseEnvironment("Development"));
+        var devClient = devFactory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var devRequest = new HttpRequestMessage(HttpMethod.Get, "/both/x");
+        devRequest.Headers.Add("X-A", "1");
+        devRequest.Headers.Add("X-B", "1");
+        var devBody = await (await devClient.SendAsync(devRequest)).Content.ReadAsStringAsync();
+        Assert.Contains("Ambiguous", devBody);
     }
 }

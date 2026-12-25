@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.WebUtilities;
 using Yarp.ReverseProxy;
+using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Forwarder;
 using Yarp.ReverseProxy.Health;
 using Yarp.ReverseProxy.Model;
@@ -16,8 +17,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Environment variables and command-line arguments are added again afterwards,
 // so App Service app settings still override values from these files.
 builder.Configuration
-    .AddJsonFile("routes.dev.json", optional: false, reloadOnChange: true)
-    .AddJsonFile("routes.qa.json", optional: false, reloadOnChange: true)
+    .AddRouteFiles()
     .AddEnvironmentVariables()
     .AddCommandLine(args);
 
@@ -36,10 +36,21 @@ builder.Services.Configure<ForwardedHeadersOptions>(trustedProxies.Apply);
 var tokenAuth = TokenAuth.From(builder.Configuration, builder.Environment);
 tokenAuth.AddTo(builder.Services);
 
+var allowlist = BackendAllowlist.From(builder.Configuration, builder.Environment);
+builder.Services.AddSingleton(allowlist);
+
+// Routes and clusters are checked before they are used. A bad change to a route file is refused,
+// and the gateway keeps running with the last good configuration.
+builder.Services.AddSingleton<ConfigChecks>();
+builder.Services.AddSingleton<CheckedConfigProvider>();
+builder.Services.AddSingleton<IProxyConfigProvider>(sp => sp.GetRequiredService<CheckedConfigProvider>());
+builder.Services.AddSingleton<IConfigChangeListener>(sp => sp.GetRequiredService<CheckedConfigProvider>());
+
 builder.Services.AddReverseProxy()
-    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
     .AddConfigFilter<GatewayConfigFilter>()
-    .AddTransforms<PrefixTransformProvider>();
+    .AddTransforms<PrefixTransformProvider>()
+    // Checked again when connecting, because a normal looking name can point to an internal address.
+    .ConfigureHttpClient((_, handler) => handler.ConnectCallback = allowlist.ConnectAsync);
 
 // The default needs 10 requests a minute, which dev and QA rarely get.
 builder.Services.Configure<TransportFailureRateHealthPolicyOptions>(o => o.MinimalTotalCountThreshold = 1);
@@ -52,9 +63,12 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNEC
 
 var app = builder.Build();
 
+// Reads the first configuration. When it is bad, the gateway stops here and lists every problem.
+app.Services.GetRequiredService<CheckedConfigProvider>();
+
 app.UseForwardedHeaders();
 
-// One line per request: method, path, status and duration, plus the proxy error when there was one.
+// One line per request: method, path, status and duration, plus the error when there was one.
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Requests");
 app.Use(async (context, next) =>
 {
@@ -63,24 +77,62 @@ app.Use(async (context, next) =>
     context.Features.Get<IHttpActivityFeature>()?.Activity.SetTag("url.query", null);
 
     var started = Stopwatch.GetTimestamp();
-    await next();
+    try
+    {
+        await next();
+    }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+    {
+        // The client left, so there is nobody to answer.
+        if (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = 499;
+        }
+
+        Log(LogLevel.Information, "");
+        return;
+    }
+    catch (Exception ex)
+    {
+        var crash = $" ({context.TraceIdentifier} {ex.GetType().Name}: {ex.Message.ReplaceLineEndings(" ")})";
+        if (context.Response.HasStarted)
+        {
+            // Cut the connection, so the client doesn't take half an answer for a whole one.
+            Log(LogLevel.Error, crash, ex);
+            throw;
+        }
+
+        context.Response.Clear();
+        context.Response.StatusCode = (ex as BadHttpRequestException)?.StatusCode ?? StatusCodes.Status500InternalServerError;
+        await WriteErrorPageAsync(context, ex, app.Environment);
+        Log(LogLevel.Error, crash, ex);
+        return;
+    }
 
     var error = context.Features.Get<IForwarderErrorFeature>();
     var failed = error is not null && error.Error != ForwarderError.None;
     if (failed && !context.Response.HasStarted)
     {
-        await WriteErrorPageAsync(context, error!, app.Environment);
+        await WriteErrorPageAsync(context, error!.Exception, app.Environment);
     }
 
-    requestLog.Log(
+    Log(
         failed ? LogLevel.Warning : LogLevel.Information,
+        failed ? $" ({context.TraceIdentifier} {error!.Error}: {error.Exception?.Message})" : "");
+
+    void Log(LogLevel level, string detail, Exception? exception = null) => requestLog.Log(
+        level,
+        exception,
         "{Method} {Path} -> {Status} in {Elapsed} ms{Error}",
         context.Request.Method,
         context.Request.Path,
         context.Response.StatusCode,
         Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds),
-        failed ? $" ({context.TraceIdentifier} {error!.Error}: {error.Exception?.Message})" : "");
+        detail);
 });
+
+// Routing runs inside the log, so a request that fails while its route is picked is logged too.
+app.UseRouting();
 
 app.MapGet("/healthz", (IHostEnvironment env) =>
     Results.Ok(new { status = "Healthy", environment = env.EnvironmentName }));
@@ -93,12 +145,12 @@ app.UseMiddleware<BarePathRedirectMiddleware>();
 app.MapReverseProxy();
 
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
-app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth) =>
-    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth), "text/html; charset=utf-8"));
+app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider) =>
+    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State), "text/html; charset=utf-8"));
 
 app.Run();
 
-static async Task WriteErrorPageAsync(HttpContext context, IForwarderErrorFeature error, IHostEnvironment env)
+static async Task WriteErrorPageAsync(HttpContext context, Exception? exception, IHostEnvironment env)
 {
     if (context.RequestAborted.IsCancellationRequested)
     {
@@ -118,12 +170,13 @@ static async Task WriteErrorPageAsync(HttpContext context, IForwarderErrorFeatur
     {
         StatusCodes.Status413PayloadTooLarge => "The upload is larger than this gateway allows.",
         >= 400 and < 500 => "The gateway could not read this request.",
+        StatusCodes.Status500InternalServerError => "The gateway could not handle this request.",
         StatusCodes.Status503ServiceUnavailable => "No backend is available for this address right now.",
         StatusCodes.Status504GatewayTimeout => "The backend took too long to answer.",
         _ => "The backend did not answer.",
     };
-    var detail = env.IsDevelopment()
-        ? error.Exception?.Message
+    var detail = env.IsDevelopment() && exception is not null
+        ? $"{exception.GetType().Name}: {exception.Message}"
         : null;
     var statusLink = statusCode is >= 500 and < 600
         ? """<p><a href="/gateway/status">Backend status</a></p>"""

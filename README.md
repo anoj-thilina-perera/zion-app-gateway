@@ -40,8 +40,8 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **The client cannot pick its own user id.** `X-User-Id` is always dropped from the incoming request. On routes that require a token it is set from the token's `sub`. On all other routes the backend doesn't get one.
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
-- **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running.
-- **`/gateway/status`** lists every backend with its health, all routes, and which routes require a token. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, not probes, so idle dev and QA apps stay asleep. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed. It then gets no requests for a minute, unless the route has no other healthy backend.
+- **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running.
+- **`/gateway/status`** lists every backend with its health, all routes, and which routes require a token. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, not probes, so idle dev and QA apps stay asleep. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed. It then gets no requests for a minute, unless the route has no other healthy backend.
 - **One log line per request:** method, path, status, duration, and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
@@ -89,7 +89,7 @@ dotnet run --project src/Zion.AppGateway -- --Gateway:Hosts:dev=dev.localhost --
 # http://dev.localhost:5080/shop/app/  and  http://qa.localhost:5080/shop/app/
 ```
 
-To send one route to an API running on your machine, change that cluster's address to `http://localhost:<port>/` in your copy, and don't commit it.
+To send one route to an API running on your machine, change that cluster's address to `http://localhost:<port>/` in your copy, and don't commit it. That works because `dotnet run` uses Development, which allows local addresses.
 
 ## Add a route
 
@@ -113,6 +113,36 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
 - For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
 - Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
+- A mistake is refused before the gateway uses it. See [Configuration checks](#configuration-checks).
+
+## Configuration checks
+
+The gateway checks all routes and clusters before it uses them.
+
+- **At startup,** a mistake stops the gateway, and the log lists every problem.
+- **While it runs,** it watches both route files. A good change is used without a restart, usually within a second. A bad one is refused, and the gateway keeps the last good configuration. The log says why, and `/gateway/status` shows that a change was refused. The reasons are on that page only in Development.
+- **Both files count as one configuration.** While one is broken, changes in the other wait too.
+- **A change that removes every route of an environment** is refused, because it's usually an accident, such as a deleted file. If you mean it, leave the file in place without routes and restart the gateway.
+
+It refuses:
+
+- files that are missing or not valid JSON
+- two routes with the same path, unless their host, method, order, headers or query differ
+- a route whose cluster doesn't exist, and a cluster without backends
+- a backend address that isn't a full http or https address, or isn't [allowed](#allowed-backends)
+- a path without a leading `/`, with `*` as a wildcard, or with a catch-all that isn't named `{**catch-all}`
+- a misspelt setting. For example, `RequiresToken` instead of `RequireToken` would leave the route open
+- a path under `/healthz` or `/gateway`, which the gateway uses itself
+- a `Gateway:Hosts` value that isn't a plain host name
+
+It doesn't check whether a backend answers.
+
+`dotnet test` checks the route files in the repo the same way, and `deploy.ps1` runs the tests first, so a bad route stops the deploy.
+
+On App Service:
+
+- To see why the gateway didn't start, turn on its log with `az webapp log config -g <group> -n <app> --docker-container-logging filesystem`, then read it with `az webapp log tail -g <group> -n <app>`.
+- After editing a route file on the server, restart the app. .NET may not notice a change on a network share, which is where App Service keeps the files. To pick up changes without a restart, set `DOTNET_USE_POLLING_FILE_WATCHER=1`, which looks for them every 4 seconds.
 
 ## Deploy to Azure App Service
 
@@ -189,7 +219,25 @@ Two limits with `RequireToken`:
 - **Anywhere else the setting is required.** Without it the forwarded headers are ignored, so a client cannot fake its IP. Use `"*"` to trust every sender.
 - Set it (`Gateway__TrustedProxies__0`, `__1`, ...) before adding IP rules, rate limits or Cloudflare in front.
 
+## Allowed backends
+
+This stops a route from sending requests to an internal address by mistake, or to a cloud metadata address, which can hand out the gateway's own credentials.
+
+**Without a setting,** public addresses are allowed. Private and local ones are refused: `10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `127.x`, `localhost`, names without a dot, and names under `.local` or `.internal`. Development and Test allow them.
+
+**With a list,** only the backends on it are allowed, in every environment. Public ones must be on it too:
+
+```json
+"Gateway": { "AllowedBackends": ["*.example.com", "orders-api", "10.1.0.0/16"] }
+```
+
+- An entry is a host name, `*.domain` (every name below it, but not the domain itself), an IP address or a CIDR range, without `https://`, port or path. A wrong entry stops the gateway at startup.
+- Put the list in `appsettings.json`, so the tests before a deploy use it too. It holds no secrets. App Service settings also work: `Gateway__AllowedBackends__0`, `__1`, and so on. A change needs a restart.
+- Metadata addresses (`169.254.x.x` and similar) are always refused, unless that exact IP address is on the list.
+- The address is checked again when the gateway connects, because a normal looking name can point to an internal address. The request then gets a 502, and its log line says what to add to the list.
+- **Private endpoints:** a name like `x.azurewebsites.net` then points to a private address, so it needs to be on the list.
+
 ## Before you use it in production
 
-- **Lock down the backends.** Anyone who knows a backend's address can still call it directly. Use VNet integration on the gateway and access restrictions on the backends. Outbound IP rules aren't enough, because every app on the same App Service plan shares the same outbound IPs.
+- **Lock down the backends.** Anyone who knows a backend's address can still call it directly. Use VNet integration on the gateway and access restrictions on the backends. Outbound IP rules aren't enough, because every app on the same App Service plan shares the same outbound IPs. Then add the private ones to the [allowed backends](#allowed-backends).
 - **Set `Gateway:TrustedProxies`** if the gateway runs somewhere other than App Service (see above).
