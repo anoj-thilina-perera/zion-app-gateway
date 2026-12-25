@@ -84,6 +84,18 @@ public sealed class RouteFilesTests
     }
 
     [Fact]
+    public void Same_cors_rule_name_with_different_contents_is_refused()
+    {
+        var problems = Problems(
+            "{\"Cors\":{\"web\":{\"Origins\":[\"https://a.example.com\"]}}}",
+            "{\"Cors\":{\"web\":{\"Origins\":[\"https://b.example.com\"]}}}");
+
+        Assert.Equal(
+            ["CORS rule 'web' is in routes.dev.json and in routes.qa.json, so one would replace the other. Give each its own name."],
+            problems);
+    }
+
+    [Fact]
     public void Same_contents_in_both_files_are_fine()
     {
         Assert.Empty(Problems(SameRoute, SameRoute));

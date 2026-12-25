@@ -12,7 +12,11 @@ public sealed record CheckedConfig(
     IReadOnlyList<ClusterConfig> Clusters,
     IReadOnlyList<RedirectRule> Redirects,
     IReadOnlyList<ApiClient> Clients,
-    IReadOnlyList<string> Problems);
+    IReadOnlyList<CorsRule> CorsRules,
+    IReadOnlyList<string> Problems)
+{
+    public static CheckedConfig Refused(IReadOnlyList<string> problems) => new([], [], [], [], [], problems);
+}
 
 /// <summary>
 /// Reads the routes and clusters and lists everything that is wrong with them, before the gateway
@@ -47,7 +51,7 @@ public sealed class ConfigChecks(
         }
         catch (Exception ex)
         {
-            return new CheckedConfig([], [], [], [], WrongValues(section, ex));
+            return CheckedConfig.Refused(WrongValues(section, ex));
         }
 
         // The filters add the environment or the host name, so YARP's checks and the ones for
@@ -105,6 +109,15 @@ public sealed class ConfigChecks(
             }
         }
 
+        var corsRules = new List<CorsRule>();
+        foreach (var child in configuration.GetSection("Cors").GetChildren())
+        {
+            if (Passes(CorsChecks.Problems(child), problems))
+            {
+                corsRules.Add(CorsRule.From(child));
+            }
+        }
+
         problems.AddRange(SamePathProblems(routes, redirects));
         problems.AddRange(AffinityKeyProblems(clusters.Values));
         problems.AddRange(LostEnvironments(config.Routes, inUse));
@@ -113,9 +126,10 @@ public sealed class ConfigChecks(
             // These compare entries with each other, so every single one has to be right first.
             problems.AddRange(RedirectChecks.LoopProblems(routes, redirects));
             problems.AddRange(ApiClientChecks.Problems(clients, routes));
+            problems.AddRange(CorsChecks.Problems(corsRules, routes));
         }
 
-        return new CheckedConfig(config.Routes, config.Clusters, redirects, clients, problems.Distinct().ToList());
+        return new CheckedConfig(config.Routes, config.Clusters, redirects, clients, corsRules, problems.Distinct().ToList());
     }
 
     /// <summary>YARP's reader is internal, so a small throwaway container gives access to it.</summary>
@@ -383,14 +397,23 @@ public sealed class ConfigChecks(
                     yield return $"{what}: Metadata 'Environment' is '{value}'. Use one word, such as 'dev'.";
                 }
             }
+            else if (key.Equals(GatewayConfigFilter.CorsKey, StringComparison.OrdinalIgnoreCase))
+            {
+                // CorsChecks looks for the rule with this name.
+            }
             else if (!Flags.Contains(key, StringComparer.OrdinalIgnoreCase))
             {
-                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, {string.Join(", ", Flags)}.";
+                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, {string.Join(", ", Flags)}.";
             }
             else if (!bool.TryParse(value, out _))
             {
                 yield return $"{what}: Metadata '{key}' is '{value}'. Use 'true' or 'false'.";
             }
+        }
+
+        if (!string.IsNullOrEmpty(route.CorsPolicy))
+        {
+            yield return $"{what} has a CorsPolicy, which this gateway doesn't use. Add a rule to the section Cors and its name to Metadata as \"Cors\".";
         }
 
         if (!string.IsNullOrEmpty(route.AuthorizationPolicy) && RouteConventions.IsSet(route, GatewayConfigFilter.RequireTokenKey))

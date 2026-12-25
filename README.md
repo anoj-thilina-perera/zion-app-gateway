@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't cache responses or include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects and CORS rules, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't cache responses or include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
 
 ## How dev and QA are told apart
 
@@ -50,7 +50,7 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 ## What each app needs to change
 
 1. **UI:** set the base href to its gateway path (path mode: `/dev/<product>/app/` or `/qa/<product>/app/`). Call the API on the same host, for example `/dev/<product>/api`.
-2. **CORS:** not needed when the UI and the API are both called through the gateway, because they're on the same origin.
+2. **CORS:** not needed when the UI and the API are both called through the gateway, because they're on the same origin. For a page on another address, see [CORS rules](#cors-rules).
 3. **.NET APIs** that build links, redirects or Swagger URLs: read the forwarded headers. This code trusts them from any caller, so first make sure the API can only be reached through the gateway.
 
    ```csharp
@@ -112,6 +112,7 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 - For a UI route, add `"RedirectBarePath": "true"` to `Metadata`.
 - To forward the full path without stripping the prefix (for example Keycloak under `/auth`), add `"KeepPrefix": "true"`.
 - To require an API key on the route, add `"RequireApiKey": "true"`. See [API keys](#api-keys).
+- To allow a page on another address to call the route from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
 - For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
 - Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
@@ -194,7 +195,8 @@ It refuses:
 - a `Gateway:Hosts` value that isn't a plain host name
 - a redirect target host that isn't on [the redirect host list](#redirect-rules), a rule that leads back to itself, a rule with the same path as a route, or a status other than 302, 301, 307 or 308
 - an [API client](#api-keys) without a key, with a key instead of its hash, or with the same key as another client, a limit that isn't a whole number above 0, or a route in `Routes` that doesn't exist or needs no key
-- the same name in both route files with different contents, for routes, clusters, redirect rules and clients, because one would silently replace the other
+- an origin with a path or a last `/`, `*` together with `Credentials` or other origins, a route that names a rule that doesn't exist, a rule that no route uses, or the YARP setting `CorsPolicy`
+- the same name in both route files with different contents, for routes, clusters, redirect rules, clients and CORS rules, because one would silently replace the other
 
 It doesn't check whether a backend answers.
 
@@ -260,13 +262,13 @@ An environment's pair replaces the shared one, so a dev token can't open QA. Wit
 - Wrong settings stop the gateway at startup, and the log says which setting is wrong: an authority without an audience or the other way round, or an address that isn't https. http works only in Development.
 - A route that requires a token but has no settings answers 401 to everything. The status page shows this.
 - Routes without `RequireToken` don't look at tokens at all, so they keep working when Keycloak is down.
-- Browser preflight requests (OPTIONS) go to the backend without a token, because browsers never send one. The backend has to answer them.
+- Browser preflight requests (OPTIONS) go to the backend without a token, because browsers never send one. The backend has to answer them, unless the route has a [CORS rule](#cors-rules).
 - Roles and scopes aren't checked.
 
 Two limits with `RequireToken`:
 
 - **WebSockets:** browsers can't send a token header when they open one, so don't use it on a route that serves WebSockets (SignalR).
-- **A UI on another address,** such as a local one: the gateway's own 401 has no CORS headers, so the browser reports a network error instead of a 401.
+- **A UI on another address,** such as a local one: add a [CORS rule](#cors-rules) to the route, or the gateway's own 401 has no CORS headers and the browser reports a network error instead of a 401.
 
 ## API keys
 
@@ -298,6 +300,28 @@ What it doesn't do:
 - **Count across instances.** Each gateway instance counts on its own, so with two of them a client gets twice the limit. A restart starts at zero. Don't bill by these numbers.
 - **Stop an attack.** Requests without a valid key are refused, but nothing slows them down.
 - **Protect a web page's API.** Every visitor can read a key that's in a web page. Use `RequireToken` there.
+
+## CORS rules
+
+You need this only when a page on another address calls the gateway from a browser, for example a UI you run locally against the dev API. Add `"Cors": "<rule name>"` to the route's `Metadata` and put the rule in a `Cors` section next to `ReverseProxy`; a UI served through the gateway and programs don't need it, because only browsers check it.
+
+```json
+"Cors": {
+  "dev-local-ui": {
+    "Origins": [ "http://localhost:5173", "https://*.example.com" ],
+    "Credentials": "true",
+    "ExposedHeaders": [ "X-Total-Count" ]
+  }
+}
+```
+
+- **Origins** (required) are the pages that may call the route: scheme, host and port, written exactly as the browser sends them, with no path, no last `/` and no default port. `"https://*.example.com"` allows every name below `example.com` and not `example.com` itself. Don't use that for a domain you share with others, such as `*.azurewebsites.net`: anyone can put an app there. `"*"` allows every page and can't be combined with `Credentials`.
+- **Credentials** (`"true"` or `"false"`, off by default) lets the browser send cookies. The backend must set them with `SameSite=None; Secure`.
+- **ExposedHeaders** are response headers the page's code may read. `Retry-After` and `WWW-Authenticate` are always added, so a page can read why the gateway refused a request and how long to wait.
+- **Preflights** are answered by the gateway itself, before the token and key checks. The backend doesn't get them. Every method and request header is allowed, and browsers remember the answer for 10 minutes.
+- **All answers** of the route get the CORS headers, also the gateway's own 401, 403, 429, 502 and 504. Those that the backend sends are removed, because browsers refuse an answer with two of them.
+- **It doesn't protect the API.** CORS only tells browsers which pages may read the answers. Use `RequireToken` or `RequireApiKey` to protect a route.
+- An address that no route matches has no rule, so a page sees a network error there instead of the 404.
 
 ## Trusted proxies
 

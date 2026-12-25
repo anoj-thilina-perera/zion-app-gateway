@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.WebUtilities;
@@ -50,6 +51,9 @@ builder.Services.AddSingleton(allowlist);
 // Request counts live in the memory of this instance, so a restart starts at zero.
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<ApiClients>();
+builder.Services.AddCors();
+builder.Services.AddSingleton<CorsRules>();
+builder.Services.AddSingleton<ICorsPolicyProvider>(sp => sp.GetRequiredService<CorsRules>());
 
 // Routes and clusters are checked before they are used. A bad change to a route file is refused,
 // and the gateway keeps running with the last good configuration.
@@ -154,6 +158,9 @@ app.Use(async (context, next) =>
 
 // Routing runs inside the log, so a request that fails while its route is picked is logged too.
 app.UseRouting();
+
+// Before the token and the key check, so a preflight needs neither and their refusals can be read by the page.
+app.UseCors();
 
 app.MapGet("/healthz", (IHostEnvironment env) =>
     Results.Ok(new { status = "Healthy", environment = env.EnvironmentName }));

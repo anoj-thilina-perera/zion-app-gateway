@@ -17,6 +17,7 @@ public static class RouteFiles
         ("ReverseProxy:Clusters", "Cluster"),
         ("Redirects", "Redirect"),
         ("Clients", "Client"),
+        ("Cors", "CORS rule"),
     ];
 
     public static IConfigurationBuilder AddRouteFiles(this IConfigurationBuilder builder)

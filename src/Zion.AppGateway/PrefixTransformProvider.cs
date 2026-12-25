@@ -67,6 +67,25 @@ public sealed class PrefixTransformProvider : ITransformProvider
             return ValueTask.CompletedTask;
         });
 
+        if (string.Equals(context.Route.CorsPolicy, CorsRules.PolicyName, StringComparison.Ordinal))
+        {
+            context.AddResponseTransform(tc =>
+            {
+                // Two values make the browser refuse the answer, and a backend that allows every page
+                // would undo the rule. ASP.NET Core adds the gateway's own headers when the response starts.
+                var headers = tc.HttpContext.Response.Headers;
+                var corsHeaders = headers.Keys
+                    .Where(name => name.StartsWith("Access-Control-", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                foreach (var name in corsHeaders)
+                {
+                    headers.Remove(name);
+                }
+
+                return ValueTask.CompletedTask;
+            });
+        }
+
         var prefix = RouteConventions.GetPrefix(context.Route);
         if (prefix is null || RouteConventions.IsSet(context.Route, RouteConventions.KeepPrefix))
         {

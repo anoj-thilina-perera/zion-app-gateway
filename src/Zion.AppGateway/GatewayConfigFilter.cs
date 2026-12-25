@@ -17,7 +17,8 @@ namespace Zion.AppGateway;
 /// It also gives every cluster Gateway:BackendTimeout unless the cluster sets its own,
 /// turns on passive health checks for every cluster that doesn't set its own,
 /// gives every cluster with sticky sessions its own cookie name and a Secure cookie on https,
-/// and maps Metadata "RequireToken": "true" to the gateway-token authorization policy.
+/// and maps Metadata "RequireToken": "true" to the gateway-token authorization policy and
+/// Metadata "Cors" to the gateway CORS policy.
 /// </summary>
 public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyConfigFilter
 {
@@ -25,6 +26,9 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
 
     /// <summary>Route metadata: "true" means the route needs a valid token (only with Gateway:Auth set).</summary>
     public const string RequireTokenKey = "RequireToken";
+
+    /// <summary>Route metadata: the name of a rule in the section "Cors".</summary>
+    public const string CorsKey = "Cors";
 
     /// <summary>Route metadata: "true" means the route needs the API key of a client (section "Clients").</summary>
     public const string RequireApiKey = "RequireApiKey";
@@ -83,6 +87,7 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     public ValueTask<RouteConfig> ConfigureRouteAsync(RouteConfig route, ClusterConfig? cluster, CancellationToken cancel)
     {
         route = ApplyTokenPolicy(route);
+        route = ApplyCorsPolicy(route);
 
         if (route.Metadata is null
             || !route.Metadata.TryGetValue(EnvironmentKey, out var environment)
@@ -108,5 +113,18 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
         }
 
         return route with { AuthorizationPolicy = TokenAuth.PolicyName };
+    }
+
+    private static RouteConfig ApplyCorsPolicy(RouteConfig route)
+    {
+        if (route.CorsPolicy is not null
+            || route.Metadata is null
+            || !route.Metadata.TryGetValue(CorsKey, out var rule)
+            || string.IsNullOrWhiteSpace(rule))
+        {
+            return route;
+        }
+
+        return route with { CorsPolicy = CorsRules.PolicyName };
     }
 }

@@ -11,7 +11,7 @@ namespace Zion.AppGateway;
 /// and every route with the path it answers. Backend addresses are shown only in Development,
 /// because the page needs no login. Useful when a 502 leaves you guessing which backend is down.
 /// It also shows whether token checks are on and, per route, whether a token is required and set up.
-/// It also shows the API key requirement per route and, in Development, the clients and their numbers.
+/// It also shows the API key requirement and CORS rule per route and, in Development, the clients and their numbers.
 /// It also shows when the configuration in use was loaded and whether the last change was refused.
 /// </summary>
 public static class StatusPage
@@ -111,7 +111,7 @@ public static class StatusPage
             </tbody></table>
 
             <h2>Routes</h2>
-            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th><th>API key</th></tr></thead><tbody>
+            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th><th>API key</th><th>CORS</th></tr></thead><tbody>
             """);
 
         foreach (var route in routes)
@@ -131,12 +131,16 @@ public static class StatusPage
                 : clients.All.Any(client => client.MayUse(route.Config))
                     ? """<td class="ok">required</td>"""
                     : """<td class="bad">required, but no client may use it: always 401 or 403</td>""";
+            var corsRule = route.Config.Metadata?.GetValueOrDefault(GatewayConfigFilter.CorsKey);
+            var cors = string.IsNullOrWhiteSpace(corsRule)
+                ? """<td class="unknown">none</td>"""
+                : $"<td>{WebUtility.HtmlEncode(corsRule)}</td>";
             html.Append($$"""
                 <tr><td><code>{{WebUtility.HtmlEncode(route.Config.RouteId)}}</code></td>
                 <td><code>{{WebUtility.HtmlEncode(path)}}</code></td>
                 <td>{{WebUtility.HtmlEncode(hosts)}}</td>
                 <td><code>{{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}}</code></td>
-                {{token}}{{apiKey}}</tr>
+                {{token}}{{apiKey}}{{cors}}</tr>
                 """);
         }
 
