@@ -9,10 +9,11 @@ namespace Zion.AppGateway;
 /// A plain HTML page at /gateway/status: every cluster with each backend's name and health,
 /// and every route with the path it answers. Backend addresses are shown only in Development,
 /// because the page needs no login. Useful when a 502 leaves you guessing which backend is down.
+/// It also shows whether token checks are on and, per route, whether a token is required and set up.
 /// </summary>
 public static class StatusPage
 {
-    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env)
+    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth)
     {
         var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
         var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
@@ -39,8 +40,9 @@ public static class StatusPage
             <h1>Gateway status</h1>
             <p class="meta">Environment: {{WebUtility.HtmlEncode(env.EnvironmentName)}} ·
               Mode: {{Mode(config)}} ·
-              Auth: {{(TokenAuth.IsEnabled(config) ? "on" : "off")}} ·
+              Token checks: {{TokenSummary(tokenAuth, routes)}} ·
               Backend timeout: {{config["Gateway:BackendTimeout"] ?? "default"}}</p>
+            <!-- Auth: {{(tokenAuth.IsEnabled ? "on" : "off")}} -->
 
             <h2>Backends</h2>
             <table><thead><tr><th>Cluster</th><th>Backend</th><th>Health</th></tr></thead><tbody>
@@ -81,18 +83,27 @@ public static class StatusPage
             </tbody></table>
 
             <h2>Routes</h2>
-            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th></tr></thead><tbody>
+            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th></tr></thead><tbody>
             """);
 
         foreach (var route in routes)
         {
             var path = route.Config.Match.Path ?? "";
             var hosts = route.Config.Match.Hosts is { Count: > 0 } ? string.Join(", ", route.Config.Match.Hosts) : "any";
-            html.Append($"""
-                <tr><td><code>{WebUtility.HtmlEncode(route.Config.RouteId)}</code></td>
-                <td><code>{WebUtility.HtmlEncode(path)}</code></td>
-                <td>{WebUtility.HtmlEncode(hosts)}</td>
-                <td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td></tr>
+            var policy = route.Config.AuthorizationPolicy;
+            var token = policy == TokenAuth.PolicyName
+                ? tokenAuth.IsSetUpFor(route.Config)
+                    ? """<td class="ok">required</td>"""
+                    : """<td class="bad">required, but not set up: always 401</td>"""
+                : string.IsNullOrWhiteSpace(policy)
+                    ? """<td class="unknown">none</td>"""
+                    : $"<td>{WebUtility.HtmlEncode(policy)}</td>";
+            html.Append($$"""
+                <tr><td><code>{{WebUtility.HtmlEncode(route.Config.RouteId)}}</code></td>
+                <td><code>{{WebUtility.HtmlEncode(path)}}</code></td>
+                <td>{{WebUtility.HtmlEncode(hosts)}}</td>
+                <td><code>{{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}}</code></td>
+                {{token}}</tr>
                 """);
         }
 
@@ -118,6 +129,17 @@ public static class StatusPage
         }
 
         return DestinationHealth.Unknown;
+    }
+
+    private static string TokenSummary(TokenAuth tokenAuth, List<RouteModel> routes)
+    {
+        if (!tokenAuth.IsEnabled)
+        {
+            return "off";
+        }
+
+        var protectedRoutes = routes.Count(r => r.Config.AuthorizationPolicy == TokenAuth.PolicyName);
+        return $"on ({protectedRoutes} of {routes.Count} routes)";
     }
 
     private static string Mode(IConfiguration config)

@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing. It doesn't check tokens, limit requests, cache responses or include a web application firewall yet, so your backends still have to handle sign-in and access themselves.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing. It can check tokens, but that is off by default and set per route. It still doesn't limit requests, cache responses or include a web application firewall, so your backends still have to handle sign-in and access themselves on routes without a token check.
 
 ## How dev and QA are told apart
 
@@ -37,11 +37,11 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **UI paths redirect to a trailing slash.** `/dev/shop/app` gives a 301 to `/dev/shop/app/`, keeping the query string.
 - **Host header** is the backend's own host name, as App Service requires.
 - **Headers to the backend:** `X-Forwarded-For` (client IP), `X-Forwarded-Proto` (`https`), `X-Forwarded-Host` (gateway host), `X-Forwarded-Prefix` (for example `/dev/shop/api`) and, when token checks are on, `X-User-Id` from the token.
-- **The client cannot pick its own user id.** `X-User-Id` is always dropped from the incoming request. With token checks on it is set from the validated token's `sub`; with them off it stays empty, so a backend must not trust a user id it receives.
+- **The client cannot pick its own user id.** `X-User-Id` is always dropped from the incoming request. On routes that require a token it is set from the token's `sub`. On all other routes the backend doesn't get one.
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running.
-- **`/gateway/status`** lists every backend with its health, and all routes. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, not probes, so idle dev and QA apps stay asleep. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed. It then gets no requests for a minute, unless the route has no other healthy backend.
+- **`/gateway/status`** lists every backend with its health, all routes, and which routes require a token. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, not probes, so idle dev and QA apps stay asleep. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed. It then gets no requests for a minute, unless the route has no other healthy backend.
 - **One log line per request:** method, path, status, duration, and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
@@ -131,21 +131,51 @@ The script runs the tests and publishes a Release build. If they don't exist, it
 
 ## Token checks (optional)
 
-Routes with `"RequireToken": "true"` in their metadata get the `gateway-token` authorization policy: the gateway validates the bearer token before the request reaches the backend. Off by default.
+Add `"RequireToken": "true"` to a route's metadata, and the gateway checks the bearer token before the request reaches the backend. Setting the Keycloak address alone protects nothing.
+
+One pair of settings covers everything: `Gateway:Auth:Authority` (`https://<keycloak host>/realms/<realm>`) and `Gateway:Auth:Audience` (the audience in your tokens).
 
 ```json
 "Gateway": {
   "Auth": {
     "Authority": "https://<keycloak host>/realms/<realm>",
-    "Audience": "<client id or audience>"
+    "Audience": "<audience>"
   }
 }
 ```
 
-- Both settings are App Service app settings: `Gateway__Auth__Authority` and `Gateway__Auth__Audience`.
-- Tokens are validated against the realm's keys, issuer, audience and expiry. The gateway sets `X-User-Id` from the token's `sub` and always removes any value the client sent.
-- With no `Authority` set, any route that still asks for a token answers **401** rather than passing the request through.
-- The policy doesn't check roles or scopes. Add that per route if an API needs it.
+When dev and QA have their own realms, set a pair for each:
+
+```json
+"Gateway": {
+  "Auth": {
+    "dev": {
+      "Authority": "https://<keycloak host>/realms/<dev realm>",
+      "Audience": "<dev audience>"
+    },
+    "qa": {
+      "Authority": "https://<keycloak host>/realms/<qa realm>",
+      "Audience": "<qa audience>"
+    }
+  }
+}
+```
+
+An environment's pair replaces the shared one, so a dev token can't open QA. With only a shared pair, a token works in both.
+
+- As App Service settings: `Gateway__Auth__dev__Authority` and so on.
+- Tokens are checked against the realm's keys, issuer, audience and expiry. Five minutes of clock difference are allowed. The `WWW-Authenticate` header of a 401 says why a token was refused.
+- **Set up the audience in Keycloak first.** By default a token's audience doesn't include the app the user signed in with, so every call would get a 401. Add an [Audience mapper](https://www.keycloak.org/docs/latest/server_admin/index.html#audience-support) and use its value here.
+- Wrong settings stop the gateway at startup, and the log says which setting is wrong: an authority without an audience or the other way round, or an address that isn't https. http works only in Development.
+- A route that requires a token but has no settings answers 401 to everything. The status page shows this.
+- Routes without `RequireToken` don't look at tokens at all, so they keep working when Keycloak is down.
+- Browser preflight requests (OPTIONS) go to the backend without a token, because browsers never send one. The backend has to answer them.
+- Roles and scopes aren't checked.
+
+Two limits with `RequireToken`:
+
+- **WebSockets:** browsers can't send a token header when they open one, so don't use it on a route that serves WebSockets (SignalR).
+- **A UI on another address,** such as a local one: the gateway's own 401 has no CORS headers, so the browser reports a network error instead of a 401.
 
 ## Trusted proxies
 

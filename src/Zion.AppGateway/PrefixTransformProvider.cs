@@ -10,7 +10,7 @@ namespace Zion.AppGateway;
 /// The Host header is the backend's own host name (YARP default), which App Service needs.
 /// On the way back, redirects and cookie paths are moved under the prefix (see ResponseRewriter).
 /// </summary>
-public sealed class PrefixTransformProvider(IConfiguration configuration) : ITransformProvider
+public sealed class PrefixTransformProvider : ITransformProvider
 {
     private const string PrefixHeader = "X-Forwarded-Prefix";
     private const string UserIdHeader = "X-User-Id";
@@ -29,12 +29,11 @@ public sealed class PrefixTransformProvider(IConfiguration configuration) : ITra
         context.AddXForwardedHost();
 
         // The client must never choose who it is. X-User-Id is always dropped from the incoming
-        // request; when token checks are on and a valid token arrived, it is set from the token.
-        var authEnabled = TokenAuth.IsEnabled(configuration);
+        // request; when a token was checked and accepted, it is set from the token.
         context.AddRequestTransform(tc =>
         {
             tc.ProxyRequest.Headers.Remove(UserIdHeader);
-            if (authEnabled && tc.HttpContext.User.Identity?.IsAuthenticated == true)
+            if (tc.HttpContext.User.Identity?.IsAuthenticated == true)
             {
                 var userId = tc.HttpContext.User.FindFirst("sub")?.Value
                     ?? tc.HttpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;

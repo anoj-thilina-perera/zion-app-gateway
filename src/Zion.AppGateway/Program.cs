@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.WebUtilities;
@@ -34,54 +32,9 @@ builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = maxBodyMb * 
 var trustedProxies = TrustedProxyPolicy.From(builder.Configuration, builder.Environment);
 builder.Services.Configure<ForwardedHeadersOptions>(trustedProxies.Apply);
 
-var authEnabled = TokenAuth.IsEnabled(builder.Configuration);
-if (authEnabled)
-{
-    builder.Services
-        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-        .AddJwtBearer(options =>
-        {
-            options.Authority = builder.Configuration["Gateway:Auth:Authority"];
-            options.Audience = builder.Configuration["Gateway:Auth:Audience"];
-            options.MapInboundClaims = false;
-            options.TokenValidationParameters = new()
-            {
-                ValidateIssuer = true,
-                ValidateAudience = !string.IsNullOrWhiteSpace(options.Audience),
-                ValidateLifetime = true,
-                RequireExpirationTime = true,
-                ValidAudiences = string.IsNullOrWhiteSpace(options.Audience) ? null : [options.Audience],
-            };
-        });
-}
-else
-{
-    // Token checks are not configured, but the scheme still has to exist so that
-    // UseAuthentication and a challenge on a protected route behave. With no authority
-    // every token fails validation, so a RequireToken route answers 401.
-    builder.Services
-        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-        .AddJwtBearer();
-}
-
-builder.Services.AddAuthorization(options =>
-{
-    if (authEnabled)
-    {
-        // Routes with Metadata "RequireToken": "true" use this policy. Without a valid token
-        // the request is rejected here, before it reaches the API.
-        options.AddPolicy(TokenAuth.PolicyName, policy => policy
-            .RequireAuthenticatedUser()
-            .RequireAssertion(context => context.User.Identity?.IsAuthenticated == true));
-    }
-    else
-    {
-        // Auth is not configured but a route still asks for a token: refuse instead of
-        // letting the request through unchecked.
-        options.AddPolicy(TokenAuth.PolicyName, policy => policy
-            .RequireAssertion(_ => false));
-    }
-});
+// Settings are checked here, so a mistake stops the gateway at startup instead of failing every request.
+var tokenAuth = TokenAuth.From(builder.Configuration, builder.Environment);
+tokenAuth.AddTo(builder.Services);
 
 builder.Services.AddReverseProxy()
     .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
@@ -140,8 +93,8 @@ app.UseMiddleware<BarePathRedirectMiddleware>();
 app.MapReverseProxy();
 
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
-app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env) =>
-    Results.Text(StatusPage.Render(lookup, config, env), "text/html; charset=utf-8"));
+app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth) =>
+    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth), "text/html; charset=utf-8"));
 
 app.Run();
 
