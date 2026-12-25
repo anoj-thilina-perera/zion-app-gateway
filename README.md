@@ -110,7 +110,7 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 
 - Use a different name in each file, for example `dev-orders-api` and `qa-orders-api`.
 - For a UI route, add `"RedirectBarePath": "true"` to `Metadata`.
-- To forward the full path without stripping the prefix (for example Keycloak under `/auth`), add `"KeepPrefix": "true"`.
+- To forward the full path without stripping the prefix (for example a sign-in server under `/auth`), add `"KeepPrefix": "true"`.
 - To require an API key on the route, add `"RequireApiKey": "true"`. See [API keys](#api-keys).
 - To allow a page on another address to call the route from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
 - To give a fixed answer instead of calling a backend, add `"Mock": "<name>"`. See [Mock responses](#mock-responses).
@@ -318,31 +318,31 @@ The script runs the tests and publishes a Release build. If they don't exist, it
 
 ## Token checks (optional)
 
-Add `"RequireToken": "true"` to a route's metadata, and the gateway checks the bearer token before the request reaches the backend. Setting the Keycloak address alone protects nothing.
+Add `"RequireToken": "true"` to a route's metadata, and the gateway checks the bearer token before the request reaches the backend. Setting the sign-in address alone protects nothing.
 
-One pair of settings covers everything: `Gateway:Auth:Authority` (`https://<keycloak host>/realms/<realm>`) and `Gateway:Auth:Audience` (the audience in your tokens).
+The gateway only checks tokens. A sign-in service issues them, such as Microsoft Entra ID, which the examples here use. One pair of settings covers everything: `Gateway:Auth:Authority` (the address of the sign-in service) and `Gateway:Auth:Audience` (the API that the tokens are meant for).
 
 ```json
 "Gateway": {
   "Auth": {
-    "Authority": "https://<keycloak host>/realms/<realm>",
-    "Audience": "<audience>"
+    "Authority": "https://login.microsoftonline.com/<tenant id>/v2.0",
+    "Audience": "<client ID of the API>"
   }
 }
 ```
 
-When dev and QA have their own realms, set a pair for each:
+When the dev and QA APIs have their own app registrations, set a pair for each:
 
 ```json
 "Gateway": {
   "Auth": {
     "dev": {
-      "Authority": "https://<keycloak host>/realms/<dev realm>",
-      "Audience": "<dev audience>"
+      "Authority": "https://login.microsoftonline.com/<tenant id>/v2.0",
+      "Audience": "<client ID of the dev API>"
     },
     "qa": {
-      "Authority": "https://<keycloak host>/realms/<qa realm>",
-      "Audience": "<qa audience>"
+      "Authority": "https://login.microsoftonline.com/<tenant id>/v2.0",
+      "Audience": "<client ID of the QA API>"
     }
   }
 }
@@ -351,13 +351,14 @@ When dev and QA have their own realms, set a pair for each:
 An environment's pair replaces the shared one, so a dev token can't open QA. With only a shared pair, a token works in both.
 
 - As App Service settings: `Gateway__Auth__dev__Authority` and so on.
-- Tokens are checked against the realm's keys, issuer, audience and expiry. Five minutes of clock difference are allowed. The `WWW-Authenticate` header of a 401 says why a token was refused.
-- **Set up the audience in Keycloak first.** By default a token's audience doesn't include the app the user signed in with, so every call would get a 401. Add an [Audience mapper](https://www.keycloak.org/docs/latest/server_admin/index.html#audience-support) and use its value here.
+- Tokens are checked against the sign-in service's keys and issuer, the audience and the expiry. Five minutes of clock difference are allowed. The `WWW-Authenticate` header of a 401 says why a token was refused.
+- **Set up the API in Entra ID first.** Create an app registration for the API, and set `requestedAccessTokenVersion` to `2` in its manifest. By default it gets [version 1.0 tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens), which have another issuer, so every call would get a 401.
+- Other services that support OpenID Connect and issue signed JWT access tokens work the same way. For Keycloak, the authority is `https://<host>/realms/<realm>`, and the client needs an [Audience mapper](https://www.keycloak.org/docs/latest/server_admin/index.html#audience-support).
 - Wrong settings stop the gateway at startup, and the log says which setting is wrong: an authority without an audience or the other way round, or an address that isn't https. http works only in Development.
 - A route that requires a token but has no settings answers 401 to everything. The status page shows this.
-- Routes without `RequireToken` don't look at tokens at all, so they keep working when Keycloak is down.
+- Routes without `RequireToken` don't look at tokens at all, so they keep working when the sign-in service is down.
 - Browser preflight requests (OPTIONS) go to the backend without a token, because browsers never send one. The backend has to answer them, unless the route has a [CORS rule](#cors-rules).
-- Roles and scopes aren't checked.
+- Roles and scopes aren't checked, so the backend has to check what a user or program is allowed to do.
 
 Two limits with `RequireToken`:
 

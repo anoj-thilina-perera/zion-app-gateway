@@ -9,11 +9,11 @@ namespace Zion.AppGateway;
 /// <summary>
 /// Token checks for routes with Metadata "RequireToken": "true".
 /// <list type="bullet">
-/// <item>Gateway:Auth:Authority (a Keycloak realm) and Gateway:Auth:Audience apply to every route.</item>
+/// <item>Gateway:Auth:Authority (the sign-in service, for example Entra ID) and Gateway:Auth:Audience apply to every route.</item>
 /// <item>Gateway:Auth:{env}:Authority and Gateway:Auth:{env}:Audience replace them for one environment,
 /// so a dev token can't open QA.</item>
 /// <item>Wrong settings stop the gateway at startup instead of failing requests later.</item>
-/// <item>All other routes ignore tokens, so they keep working when Keycloak hangs.</item>
+/// <item>All other routes ignore tokens, so they keep working when the sign-in service hangs.</item>
 /// </list>
 /// </summary>
 public sealed class TokenAuth
@@ -74,7 +74,7 @@ public sealed class TokenAuth
                 options.Audience = pair.Audience;
                 options.MapInboundClaims = false;
                 options.RequireHttpsMetadata = !_isDevelopment;
-                // A Keycloak that hangs should not hold requests for the 60 second default.
+                // A sign-in service that hangs should not hold requests for the 60 second default.
                 options.BackchannelTimeout = TimeSpan.FromSeconds(10);
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
@@ -87,7 +87,7 @@ public sealed class TokenAuth
         }
 
         // Accepts nothing without contacting an identity provider, so a protected route with no
-        // settings still answers 401 and open routes never depend on Keycloak.
+        // settings still answers 401 and open routes never depend on the sign-in service.
         authentication.AddJwtBearer(IgnoringScheme, options =>
         {
             options.Events = new JwtBearerEvents

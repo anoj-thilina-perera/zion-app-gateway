@@ -8,7 +8,7 @@ namespace Zion.AppGateway;
 /// <item>Set-Cookie Path: "/" becomes the app path, so the app's UI and API share the cookie
 /// and dev and QA no longer overwrite each other on the shared origin.</item>
 /// </list>
-/// Applied to every route that has a stripped prefix; KeepPrefix routes (for example Keycloak)
+/// Applied to every route that has a stripped prefix; KeepPrefix routes (for example a sign-in server)
 /// already own their path and are left alone.
 /// </summary>
 public sealed class ResponseRewriter

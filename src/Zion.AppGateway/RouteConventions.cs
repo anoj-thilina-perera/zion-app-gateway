@@ -10,7 +10,7 @@ public static class RouteConventions
 {
     public const string CatchAllSuffix = "/{**catch-all}";
 
-    /// <summary>Route metadata: "true" keeps the prefix on the forwarded path (e.g. Keycloak under /auth).</summary>
+    /// <summary>Route metadata: "true" keeps the prefix on the forwarded path (e.g. a sign-in server under /auth).</summary>
     public const string KeepPrefix = "KeepPrefix";
 
     /// <summary>Route metadata: "true" sends a 301 from the bare prefix to prefix + "/" (UI routes).</summary>
