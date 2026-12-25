@@ -16,10 +16,11 @@ namespace Zion.AppGateway;
 /// It also shows when the configuration in use was loaded and whether the last change was refused.
 /// It also shows the cache time per route.
 /// It also shows a route's split cluster and its percent.
+/// It also shows the traffic of the last 15 minutes.
 /// </summary>
 public static class StatusPage
 {
-    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, ConfigState state, IReadOnlyList<RedirectRule> redirects, ApiClients clients)
+    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, ConfigState state, IReadOnlyList<RedirectRule> redirects, ApiClients clients, Traffic traffic)
     {
         var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
         var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
@@ -183,6 +184,49 @@ public static class StatusPage
                 """);
         }
 
+        if (config.GetValue("Gateway:ShowTraffic", env.IsDevelopment()))
+        {
+            html.Append("""
+                <h2>Traffic, last 15 minutes</h2>
+                """);
+
+            var rows = traffic.Rows();
+            if (rows.Count == 0)
+            {
+                html.Append("""
+                    <p class="meta">No requests yet.</p>
+                    """);
+            }
+            else
+            {
+                html.Append("""
+                    <table><thead><tr><th>Route</th><th>Answered by</th><th>Requests</th><th>401/403</th><th>429</th><th>5xx</th><th>p50</th><th>p95</th><th>p99</th></tr></thead><tbody>
+                    """);
+
+                foreach (var row in rows)
+                {
+                    var failed = row.Failed > 0
+                        ? $"<td class=\"bad\">{row.Failed}</td>"
+                        : $"<td>{row.Failed}</td>";
+                    html.Append($$"""
+                        <tr><td><code>{{WebUtility.HtmlEncode(row.Route)}}</code></td>
+                        <td><code>{{WebUtility.HtmlEncode(row.AnsweredBy)}}</code></td>
+                        <td>{{row.Requests}}</td>
+                        <td>{{row.Denied}}</td>
+                        <td>{{row.Limited}}</td>
+                        {{failed}}
+                        <td>{{WebUtility.HtmlEncode(Time(row.P50))}}</td>
+                        <td>{{WebUtility.HtmlEncode(Time(row.P95))}}</td>
+                        <td>{{WebUtility.HtmlEncode(Time(row.P99))}}</td></tr>
+                        """);
+                }
+
+                html.Append("""
+                    </tbody></table>
+                    """);
+            }
+        }
+
         if (env.IsDevelopment() && clients.All.Count > 0)
         {
             html.Append("""
@@ -221,6 +265,32 @@ public static class StatusPage
         limit is null
             ? count.ToString(CultureInfo.InvariantCulture)
             : $"{count.ToString(CultureInfo.InvariantCulture)} of {limit.Value.ToString(CultureInfo.InvariantCulture)}";
+
+    private static string Time(TimeSpan? time)
+    {
+        if (time is not { } value)
+        {
+            return "-";
+        }
+
+        var milliseconds = value.TotalMilliseconds;
+        if (milliseconds < 1)
+        {
+            return "<1 ms";
+        }
+
+        if (milliseconds < 1000)
+        {
+            return $"{Math.Round(milliseconds).ToString(CultureInfo.InvariantCulture)} ms";
+        }
+
+        if (milliseconds < 10000)
+        {
+            return $"{value.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s";
+        }
+
+        return $"{value.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s";
+    }
 
     private static DestinationHealth Health(DestinationHealthState health)
     {

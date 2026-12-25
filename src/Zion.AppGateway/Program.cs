@@ -48,9 +48,10 @@ tokenAuth.AddTo(builder.Services);
 var allowlist = BackendAllowlist.From(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(allowlist);
 
-// Request counts live in the memory of this instance, so a restart starts at zero.
+// Request counts and times live in the memory of this instance, so a restart starts at zero.
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<ApiClients>();
+builder.Services.AddSingleton<Traffic>();
 builder.Services.AddCors();
 builder.Services.AddSingleton<CorsRules>();
 builder.Services.AddSingleton<ICorsPolicyProvider>(sp => sp.GetRequiredService<CorsRules>());
@@ -99,6 +100,7 @@ app.UseForwardedHeaders();
 
 // One line per request: method, path, status and duration, plus the error when there was one.
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Requests");
+var traffic = app.Services.GetRequiredService<Traffic>();
 app.Use(async (context, next) =>
 {
     // The query string can carry tokens and personal data, so it is kept out of the log
@@ -154,6 +156,7 @@ app.Use(async (context, next) =>
         var client = context.Items.TryGetValue(ApiKeyMiddleware.ClientItem, out var value) && value is string name
             ? $" [client {name}]"
             : "";
+        var elapsed = Stopwatch.GetElapsedTime(started);
         requestLog.Log(
             level,
             exception,
@@ -161,12 +164,13 @@ app.Use(async (context, next) =>
             context.Request.Method,
             context.Request.Path,
             context.Response.StatusCode,
-            Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+            Math.Round(elapsed.TotalMilliseconds),
             client,
             context.Items.ContainsKey(CachePolicy.HitItem) ? " [cache]"
                 : context.Features.Get<SplitChoice>() is { } split ? $" [split {split.Cluster}]"
                 : "",
             detail);
+        TrafficRecorder.Record(context, traffic, elapsed);
     }
 });
 
@@ -209,7 +213,7 @@ app.MapReverseProxy(proxy =>
 
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
 app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider, RedirectEndpoints redirects, ApiClients clients) =>
-    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules, clients), "text/html; charset=utf-8"));
+    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules, clients, traffic), "text/html; charset=utf-8"));
 
 app.Run();
 

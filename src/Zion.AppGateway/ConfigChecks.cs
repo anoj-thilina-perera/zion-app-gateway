@@ -220,6 +220,12 @@ public sealed class ConfigChecks(
             }
         }
 
+        // With another value the status page would fail.
+        if (configuration["Gateway:ShowTraffic"] is { Length: > 0 } showTraffic && !bool.TryParse(showTraffic, out _))
+        {
+            yield return $"Gateway:ShowTraffic is '{showTraffic}'. Use 'true' or 'false'.";
+        }
+
         // Text that isn't a time at all is reported by the filter that uses this setting.
         if (TimeSpan.TryParse(configuration["Gateway:BackendTimeout"], CultureInfo.InvariantCulture, out var timeout)
             && DaysProblem("Gateway:BackendTimeout", timeout) is { } problem)

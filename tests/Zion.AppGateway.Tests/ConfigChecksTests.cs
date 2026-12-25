@@ -113,6 +113,7 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Routes:dev-shop-api:Match:Path", null, "Route 'dev-shop-api' requires Hosts or Path specified. Set the Path to '/{**catchall}' to match all requests.")]
     [InlineData("Clusters:dev-shop-api:LoadBalancingPolicy", "Nope", "No matching ILoadBalancingPolicy found for the load balancing policy 'Nope' set on the cluster 'dev-shop-api'.")]
     [InlineData("Gateway:BackendTimeout", "soon", "Failed to convert configuration value 'soon' at 'Gateway:BackendTimeout' to type 'System.TimeSpan'.")]
+    [InlineData("Gateway:ShowTraffic", "yes", "Gateway:ShowTraffic is 'yes'. Use 'true' or 'false'.")]
     [InlineData("Gateway:BackendTimeout", "240", "Gateway:BackendTimeout is 240 days. Write 15 seconds as '00:00:15'.")]
     [InlineData("Routes:dev-shop-api:Order", "many", "Route 'dev-shop-api': The input string 'many' was not in a correct format.")]
     [InlineData("Clusters:dev-shop-api:HttpClient:MaxConnectionsPerServer", "many", "Cluster 'dev-shop-api': The input string 'many' was not in a correct format.")]

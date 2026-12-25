@@ -41,7 +41,7 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running. If the route has [several backends](#several-backends), one that can't be reached is skipped.
-- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, which routes cache their answers and for how long, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
+- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, which routes cache their answers and for how long, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses, the [traffic](#monitoring) and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
 - **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), `[cache]` for a [cached answer](#response-caching), `[split <cluster>]` for the second cluster of a [split route](#traffic-splitting), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
@@ -289,6 +289,18 @@ On App Service:
 - To see why the gateway didn't start, turn on its log with `az webapp log config -g <group> -n <app> --docker-container-logging filesystem`, then read it with `az webapp log tail -g <group> -n <app>`.
 - After editing a route file on the server, restart the app. .NET may not notice a change on a network share, which is where App Service keeps the files. To pick up changes without a restart, set `DOTNET_USE_POLLING_FILE_WATCHER=1`, which looks for them every 4 seconds.
 
+## Monitoring
+
+The gateway counts the requests of every route and measures how long they take. `/gateway/status` shows the last 15 minutes.
+
+- **Answered by** says who gave the answer: the cluster that was called, `cache`, `mock`, or `gateway` for the gateway itself. A route with [traffic splitting](#traffic-splitting) has one row per version, so you can compare them.
+- **401/403 and 429** in the row `gateway` are refused tokens and keys, and clients over their limit. The log names the client.
+- **p50, p95 and p99:** a p95 of 120 ms means that 95 of 100 requests took 120 ms or less. The times are estimates, up to about 12% off. WebSockets and event streams count as requests, but they have no time, because they stay open.
+- **Who can see it:** the page needs no login, so the table shows only in Development. Set `Gateway:ShowTraffic` to `true` to show it anywhere.
+- **One instance only:** every gateway instance counts for itself, and a restart starts at zero.
+
+For all instances together and for a longer time, use Application Insights: add the app setting `APPLICATIONINSIGHTS_CONNECTION_STRING`. Then split the metric `http.server.request.duration` by `gateway.route` or `gateway.answered_by`.
+
 ## Deploy to Azure App Service
 
 You need an existing Linux App Service plan, Basic or higher, because the script turns on Always On.
@@ -302,7 +314,7 @@ The script runs the tests and publishes a Release build. If they don't exist, it
 
 - If the plan is in another resource group, add `-PlanResourceGroup`.
 - The default region is `southeastasia`. Change it with `-Location`.
-- To send telemetry to Application Insights, add the app setting `APPLICATIONINSIGHTS_CONNECTION_STRING`.
+- To send telemetry to Application Insights, see [Monitoring](#monitoring).
 
 ## Token checks (optional)
 
