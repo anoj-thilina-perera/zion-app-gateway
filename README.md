@@ -36,7 +36,11 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Prefix stripped.** `/dev/shop/api/x` reaches the shop API as `/x`. Matching ignores case.
 - **UI paths redirect to a trailing slash.** `/dev/shop/app` gives a 301 to `/dev/shop/app/`, keeping the query string.
 - **Host header** is the backend's own host name, as App Service requires.
-- **Headers to the backend:** `X-Forwarded-For` (client IP), `X-Forwarded-Proto` (`https`), `X-Forwarded-Host` (gateway host) and `X-Forwarded-Prefix` (for example `/dev/shop/api`).
+- **Headers to the backend:** `X-Forwarded-For` (client IP), `X-Forwarded-Proto` (`https`), `X-Forwarded-Host` (gateway host), `X-Forwarded-Prefix` (for example `/dev/shop/api`) and, when token checks are on, `X-User-Id` from the token.
+- **The client cannot pick its own user id.** `X-User-Id` is always dropped from the incoming request. With token checks on it is set from the validated token's `sub`; with them off it stays empty, so a backend must not trust a user id it receives.
+- **Redirects and cookies are rewritten.** A backend `Location: /login` becomes `/dev/shop/api/login`, a redirect to the backend's own host becomes a relative path, and `Set-Cookie` paths move under the prefix (`Path=/dev/shop/api/`). Without that a redirect 404s and dev and QA overwrite each other's cookies on the shared origin.
+- **Failures are readable.** A backend that is down gives a 502 (504 if it timed out) with a short HTML page instead of an empty body; `/healthz` still answers OK so App Service keeps polling it. `/gateway/status` lists every cluster, its backend addresses and passive health, plus the route table.
+- **One log line per request** (method, path, status, duration, proxy error).
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
 - **WebSockets** work (turned on by the deploy script).
@@ -122,7 +126,37 @@ The script runs the tests and publishes a Release build. If they don't exist, it
 - The default region is `southeastasia`. Change it with `-Location`.
 - To send telemetry to Application Insights, add the app setting `APPLICATIONINSIGHTS_CONNECTION_STRING`.
 
+## Token checks (optional)
+
+Routes with `"RequireToken": "true"` in their metadata get the `gateway-token` authorization policy: the gateway validates the bearer token before the request reaches the backend. Off by default.
+
+```json
+"Gateway": {
+  "Auth": {
+    "Authority": "https://<keycloak host>/realms/<realm>",
+    "Audience": "<client id or audience>"
+  }
+}
+```
+
+- Both settings are App Service app settings: `Gateway__Auth__Authority` and `Gateway__Auth__Audience`.
+- Tokens are validated against the realm's keys, issuer, audience and expiry. The gateway sets `X-User-Id` from the token's `sub` and always removes any value the client sent.
+- With no `Authority` set, any route that still asks for a token answers **401** rather than passing the request through.
+- The policy doesn't check roles or scopes. Add that per route if an API needs it.
+
+## Trusted proxies
+
+`X-Forwarded-For` is only believed when it comes from a trusted sender:
+
+```json
+"Gateway": { "TrustedProxies": ["10.0.0.0/8", "203.0.113.7"] }
+```
+
+- On App Service and in Development/Test the setting can be left out: the front end is trusted.
+- **Anywhere else the setting is required.** Without it the forwarded headers are ignored, so a client cannot fake its IP. Use `"*"` to trust every sender.
+- Set it (`Gateway__TrustedProxies__0`, `__1`, ...) before adding IP rules, rate limits or Cloudflare in front.
+
 ## Before you use it in production
 
 - **Lock down the backends.** Anyone who knows a backend's address can still call it directly. Use VNet integration on the gateway and access restrictions on the backends. Outbound IP rules aren't enough, because every app on the same App Service plan shares the same outbound IPs.
-- **Set the trusted proxies outside App Service.** `Program.cs` accepts `X-Forwarded-For` from any sender. That works on App Service, whose front end adds the real client IP. Anywhere else, a client could fake its IP.
+- **Set `Gateway:TrustedProxies`** if the gateway runs somewhere other than App Service (see above).

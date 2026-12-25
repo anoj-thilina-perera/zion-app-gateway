@@ -1,0 +1,114 @@
+using System.Net;
+using System.Text;
+using Yarp.ReverseProxy;
+using Yarp.ReverseProxy.Model;
+
+namespace Zion.AppGateway;
+
+/// <summary>
+/// A plain HTML page at /gateway/status: every cluster with each backend's address and health,
+/// and every route with the path it answers. It shows no secrets: only the addresses that are
+/// already in the route files. Useful when a 502 leaves you guessing which backend is down.
+/// </summary>
+public static class StatusPage
+{
+    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env)
+    {
+        var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
+        var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
+
+        var html = new StringBuilder();
+        html.Append($$"""
+            <!doctype html>
+            <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Gateway status</title>
+            <style>
+              body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem 1.25rem; background: #f6f7f9; color: #1c2430; }
+              main { max-width: 60rem; margin: 0 auto; }
+              h1 { font-size: 1.35rem; }
+              h2 { font-size: 1.05rem; margin-top: 2rem; }
+              table { border-collapse: collapse; width: 100%; background: #fff; font-size: .9rem; }
+              th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid #e3e7ec; }
+              th { background: #eef1f5; font-weight: 600; }
+              code { font-size: .85rem; }
+              .ok { color: #1a7f4b; } .bad { color: #b3261e; } .unknown { color: #7a6a00; }
+              .meta { color: #5b6472; font-size: .88rem; }
+              @media (max-width: 600px) { table { font-size: .8rem; } td, th { padding: .4rem .35rem; } }
+            </style></head>
+            <body><main>
+            <h1>Gateway status</h1>
+            <p class="meta">Environment: {{WebUtility.HtmlEncode(env.EnvironmentName)}} ·
+              Mode: {{Mode(config)}} ·
+              Auth: {{(TokenAuth.IsEnabled(config) ? "on" : "off")}} ·
+              Backend timeout: {{config["Gateway:BackendTimeout"] ?? "default"}}</p>
+
+            <h2>Backends</h2>
+            <table><thead><tr><th>Cluster</th><th>Address</th><th>Health</th></tr></thead><tbody>
+            """);
+
+        foreach (var cluster in clusters)
+        {
+            var destinations = cluster.DestinationsState.AllDestinations;
+            if (destinations.Count == 0)
+            {
+                html.Append($$"""
+                    <tr><td><code>{{cluster.ClusterId}}</code></td><td colspan="2" class="bad">no destinations configured</td></tr>
+                    """);
+                continue;
+            }
+
+            foreach (var destination in destinations)
+            {
+                var health = destination.Health.Active.ToString();
+                var css = health switch
+                {
+                    "Healthy" => "ok",
+                    "Unhealthy" => "bad",
+                    _ => "unknown",
+                };
+                html.Append($$"""
+                    <tr><td><code>{{cluster.ClusterId}}</code></td>
+                    <td><code>{{WebUtility.HtmlEncode(destination.Model.Config.Address)}}</code></td>
+                    <td class="{{css}}">{{WebUtility.HtmlEncode(health)}}</td></tr>
+                    """);
+            }
+        }
+
+        html.Append("""
+            </tbody></table>
+
+            <h2>Routes</h2>
+            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th></tr></thead><tbody>
+            """);
+
+        foreach (var route in routes)
+        {
+            var path = route.Config.Match.Path ?? "";
+            var hosts = route.Config.Match.Hosts is { Count: > 0 } ? string.Join(", ", route.Config.Match.Hosts) : "any";
+            html.Append($"""
+                <tr><td><code>{WebUtility.HtmlEncode(route.Config.RouteId)}</code></td>
+                <td><code>{WebUtility.HtmlEncode(path)}</code></td>
+                <td>{WebUtility.HtmlEncode(hosts)}</td>
+                <td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td></tr>
+                """);
+        }
+
+        html.Append("""
+            </tbody></table>
+            <p class="meta">Health is passive: a backend is marked unhealthy after a failed request, so it
+              reads Unknown until one fails. No active probes, so idle dev and QA apps stay asleep.</p>
+            </main></body></html>
+            """);
+
+        return html.ToString();
+    }
+
+    private static string Mode(IConfiguration config)
+    {
+        var dev = config["Gateway:Hosts:dev"];
+        var qa = config["Gateway:Hosts:qa"];
+        return string.IsNullOrWhiteSpace(dev) && string.IsNullOrWhiteSpace(qa)
+            ? "path (/dev/..., /qa/...)"
+            : "host (one host per environment)";
+    }
+}

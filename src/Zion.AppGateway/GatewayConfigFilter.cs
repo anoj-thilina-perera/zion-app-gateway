@@ -13,11 +13,15 @@ namespace Zion.AppGateway;
 /// <item>Gateway:Hosts:{env} set: the route matches that host name and keeps the production path,
 /// e.g. https://{dev host}/shop/app/.</item>
 /// </list>
-/// It also gives every cluster Gateway:BackendTimeout unless the cluster sets its own.
+/// It also gives every cluster Gateway:BackendTimeout unless the cluster sets its own,
+/// and maps Metadata "RequireToken": "true" to the gateway-token authorization policy.
 /// </summary>
 public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyConfigFilter
 {
     public const string EnvironmentKey = "Environment";
+
+    /// <summary>Route metadata: "true" means the route needs a valid token (only with Gateway:Auth set).</summary>
+    public const string RequireTokenKey = "RequireToken";
 
     public ValueTask<ClusterConfig> ConfigureClusterAsync(ClusterConfig cluster, CancellationToken cancel)
     {
@@ -33,6 +37,8 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
 
     public ValueTask<RouteConfig> ConfigureRouteAsync(RouteConfig route, ClusterConfig? cluster, CancellationToken cancel)
     {
+        route = ApplyTokenPolicy(route);
+
         if (route.Metadata is null
             || !route.Metadata.TryGetValue(EnvironmentKey, out var environment)
             || string.IsNullOrWhiteSpace(environment)
@@ -47,5 +53,15 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
             : route.Match with { Hosts = [host] };
 
         return new(route with { Match = match });
+    }
+
+    private static RouteConfig ApplyTokenPolicy(RouteConfig route)
+    {
+        if (route.AuthorizationPolicy is not null || !RouteConventions.IsSet(route, RequireTokenKey))
+        {
+            return route;
+        }
+
+        return route with { AuthorizationPolicy = TokenAuth.PolicyName };
     }
 }

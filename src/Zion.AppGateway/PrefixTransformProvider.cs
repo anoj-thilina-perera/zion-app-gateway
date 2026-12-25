@@ -7,10 +7,12 @@ namespace Zion.AppGateway;
 /// Strips the route prefix, so "/shop/api/x" reaches the backend as "/x".
 /// Also tells the backend the prefix (X-Forwarded-Prefix) so it can build links and Swagger URLs.
 /// The Host header is the backend's own host name (YARP default), which App Service needs.
+/// On the way back, redirects and cookie paths are moved under the prefix (see ResponseRewriter).
 /// </summary>
-public sealed class PrefixTransformProvider : ITransformProvider
+public sealed class PrefixTransformProvider(IConfiguration configuration) : ITransformProvider
 {
     private const string PrefixHeader = "X-Forwarded-Prefix";
+    private const string UserIdHeader = "X-User-Id";
 
     public void ValidateRoute(TransformRouteValidationContext context) { }
 
@@ -24,6 +26,25 @@ public sealed class PrefixTransformProvider : ITransformProvider
         context.AddXForwardedFor();
         context.AddXForwardedProto();
         context.AddXForwardedHost();
+
+        // The client must never choose who it is. X-User-Id is always dropped from the incoming
+        // request; when token checks are on and a valid token arrived, it is set from the token.
+        var authEnabled = TokenAuth.IsEnabled(configuration);
+        context.AddRequestTransform(tc =>
+        {
+            tc.ProxyRequest.Headers.Remove(UserIdHeader);
+            if (authEnabled && tc.HttpContext.User.Identity?.IsAuthenticated == true)
+            {
+                var userId = tc.HttpContext.User.FindFirst("sub")?.Value
+                    ?? tc.HttpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                if (!string.IsNullOrEmpty(userId))
+                {
+                    tc.ProxyRequest.Headers.TryAddWithoutValidation(UserIdHeader, userId);
+                }
+            }
+
+            return ValueTask.CompletedTask;
+        });
 
         var prefix = RouteConventions.GetPrefix(context.Route);
         if (prefix is null || RouteConventions.IsSet(context.Route, RouteConventions.KeepPrefix))
@@ -41,6 +62,32 @@ public sealed class PrefixTransformProvider : ITransformProvider
         {
             tc.ProxyRequest.Headers.Remove(PrefixHeader);
             tc.ProxyRequest.Headers.TryAddWithoutValidation(PrefixHeader, prefix);
+            return ValueTask.CompletedTask;
+        });
+
+        // A backend that doesn't know about the prefix redirects to "/login" and sets cookies on "/".
+        // Rewrite both so links and sign-in work, and dev and QA stop overwriting each other's cookies.
+        var backend = context.Cluster?.Destinations?.Values.FirstOrDefault()?.Address;
+        var rewriter = new ResponseRewriter(prefix, backend);
+        context.AddResponseTransform(tc =>
+        {
+            // YARP runs response transforms after it has copied the backend's headers onto the
+            // response (HeadersCopied), so that is the header set to change.
+            var headers = tc.HttpContext.Response.Headers;
+            if (headers.TryGetValue("Location", out var location) && location.Count > 0)
+            {
+                var rewritten = rewriter.RewriteLocation(location.ToString());
+                if (rewritten is not null)
+                {
+                    headers.Location = rewritten;
+                }
+            }
+
+            if (headers.TryGetValue("Set-Cookie", out var cookies) && cookies.Count > 0)
+            {
+                headers.SetCookie = cookies.Select(rewriter.RewriteCookie).ToArray();
+            }
+
             return ValueTask.CompletedTask;
         });
     }
