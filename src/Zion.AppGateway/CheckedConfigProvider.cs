@@ -18,24 +18,28 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
     private readonly IHostEnvironment _environment;
     private readonly ConfigChecks _checks;
     private readonly RedirectEndpoints _redirects;
+    private readonly ApiClients _clients;
     private readonly ILogger _log;
     private readonly InMemoryConfigProvider _provider;
     private readonly IDisposable _subscription;
     private readonly object _gate = new();
     private volatile ConfigState _state;
     private IReadOnlyList<RedirectRule> _pendingRedirects = [];
+    private IReadOnlyList<ApiClient> _pendingClients = [];
 
     public CheckedConfigProvider(
         IConfiguration configuration,
         IHostEnvironment environment,
         ConfigChecks checks,
         RedirectEndpoints redirects,
+        ApiClients clients,
         ILoggerFactory loggerFactory)
     {
         _configuration = configuration;
         _environment = environment;
         _checks = checks;
         _redirects = redirects;
+        _clients = clients;
         _log = loggerFactory.CreateLogger("Gateway.Config");
 
         lock (_gate)
@@ -52,6 +56,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
             }
 
             _pendingRedirects = config.Redirects;
+            _pendingClients = config.Clients;
             _provider = new InMemoryConfigProvider(config.Routes, config.Clusters);
             _state = new ConfigState(DateTimeOffset.UtcNow, null);
         }
@@ -67,7 +72,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         if (problems.Count > 0)
         {
             // The values of a broken file are incomplete, so the rest isn't checked.
-            return new CheckedConfig([], [], [], problems);
+            return new CheckedConfig([], [], [], [], problems);
         }
 
         return _checks.Read(_configuration, inUse);
@@ -87,6 +92,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
                 }
 
                 _pendingRedirects = config.Redirects;
+                _pendingClients = config.Clients;
                 _provider.Update(config.Routes, config.Clusters);
             }
             catch (Exception ex)
@@ -137,12 +143,14 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         lock (_gate)
         {
             _redirects.Use(_pendingRedirects);
+            _clients.Use(_pendingClients);
             _state = new ConfigState(DateTimeOffset.UtcNow, null);
             _log.LogInformation(
-                "Configuration in use: {Routes} routes, {Clusters} clusters, {Redirects} redirects",
+                "Configuration in use: {Routes} routes, {Clusters} clusters, {Redirects} redirects, {Clients} clients",
                 proxyConfigs.Sum(config => config.Routes.Count),
                 proxyConfigs.Sum(config => config.Clusters.Count),
-                _pendingRedirects.Count);
+                _pendingRedirects.Count,
+                _pendingClients.Count);
         }
     }
 

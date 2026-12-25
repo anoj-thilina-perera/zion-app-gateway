@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using Yarp.ReverseProxy;
@@ -10,11 +11,12 @@ namespace Zion.AppGateway;
 /// and every route with the path it answers. Backend addresses are shown only in Development,
 /// because the page needs no login. Useful when a 502 leaves you guessing which backend is down.
 /// It also shows whether token checks are on and, per route, whether a token is required and set up.
+/// It also shows the API key requirement per route and, in Development, the clients and their numbers.
 /// It also shows when the configuration in use was loaded and whether the last change was refused.
 /// </summary>
 public static class StatusPage
 {
-    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, ConfigState state, IReadOnlyList<RedirectRule> redirects)
+    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, ConfigState state, IReadOnlyList<RedirectRule> redirects, ApiClients clients)
     {
         var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
         var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
@@ -109,7 +111,7 @@ public static class StatusPage
             </tbody></table>
 
             <h2>Routes</h2>
-            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th></tr></thead><tbody>
+            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th><th>API key</th></tr></thead><tbody>
             """);
 
         foreach (var route in routes)
@@ -124,12 +126,17 @@ public static class StatusPage
                 : string.IsNullOrWhiteSpace(policy)
                     ? """<td class="unknown">none</td>"""
                     : $"<td>{WebUtility.HtmlEncode(policy)}</td>";
+            var apiKey = !RouteConventions.IsSet(route.Config, GatewayConfigFilter.RequireApiKey)
+                ? """<td class="unknown">none</td>"""
+                : clients.All.Any(client => client.MayUse(route.Config))
+                    ? """<td class="ok">required</td>"""
+                    : """<td class="bad">required, but no client may use it: always 401 or 403</td>""";
             html.Append($$"""
                 <tr><td><code>{{WebUtility.HtmlEncode(route.Config.RouteId)}}</code></td>
                 <td><code>{{WebUtility.HtmlEncode(path)}}</code></td>
                 <td>{{WebUtility.HtmlEncode(hosts)}}</td>
                 <td><code>{{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}}</code></td>
-                {{token}}</tr>
+                {{token}}{{apiKey}}</tr>
                 """);
         }
 
@@ -160,6 +167,32 @@ public static class StatusPage
                 """);
         }
 
+        if (env.IsDevelopment() && clients.All.Count > 0)
+        {
+            html.Append("""
+                <h2>Clients</h2>
+                <table><thead><tr><th>Client</th><th>Environment</th><th>Routes</th><th>This minute</th><th>Today</th></tr></thead><tbody>
+                """);
+
+            foreach (var client in clients.All.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var usage = clients.UsageOf(client);
+                var environment = client.Environment ?? "any";
+                var allowed = client.Routes.Count == 0 ? "all" : string.Join(", ", client.Routes);
+                html.Append($$"""
+                    <tr><td><code>{{WebUtility.HtmlEncode(client.Name)}}</code></td>
+                    <td>{{WebUtility.HtmlEncode(environment)}}</td>
+                    <td>{{WebUtility.HtmlEncode(allowed)}}</td>
+                    <td>{{Usage(usage.Minute, client.RequestsPerMinute)}}</td>
+                    <td>{{Usage(usage.Day, client.RequestsPerDay)}}</td></tr>
+                    """);
+            }
+
+            html.Append("""
+                </tbody></table>
+                """);
+        }
+
         html.Append("""
             <p class="meta">Health comes from real requests, and from health checks if a cluster has them. Unknown means there was no request or check yet. An unhealthy backend gets no requests for a minute, or until its health check succeeds, unless no other backend is healthy.</p>
             </main></body></html>
@@ -167,6 +200,11 @@ public static class StatusPage
 
         return html.ToString();
     }
+
+    private static string Usage(int count, int? limit) =>
+        limit is null
+            ? count.ToString(CultureInfo.InvariantCulture)
+            : $"{count.ToString(CultureInfo.InvariantCulture)} of {limit.Value.ToString(CultureInfo.InvariantCulture)}";
 
     private static DestinationHealth Health(DestinationHealthState health)
     {

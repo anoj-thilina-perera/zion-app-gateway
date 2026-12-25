@@ -26,6 +26,9 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     /// <summary>Route metadata: "true" means the route needs a valid token (only with Gateway:Auth set).</summary>
     public const string RequireTokenKey = "RequireToken";
 
+    /// <summary>Route metadata: "true" means the route needs the API key of a client (section "Clients").</summary>
+    public const string RequireApiKey = "RequireApiKey";
+
     public ValueTask<ClusterConfig> ConfigureClusterAsync(ClusterConfig cluster, CancellationToken cancel)
     {
         cluster = EnsurePassiveHealthCheck(cluster);

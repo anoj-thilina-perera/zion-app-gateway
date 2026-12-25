@@ -11,6 +11,7 @@ public sealed record CheckedConfig(
     IReadOnlyList<RouteConfig> Routes,
     IReadOnlyList<ClusterConfig> Clusters,
     IReadOnlyList<RedirectRule> Redirects,
+    IReadOnlyList<ApiClient> Clients,
     IReadOnlyList<string> Problems);
 
 /// <summary>
@@ -23,7 +24,10 @@ public sealed class ConfigChecks(
     IConfigValidator validator, IEnumerable<IProxyConfigFilter> filters, BackendAllowlist allowlist, RedirectChecks redirectChecks)
 {
     private static readonly string[] Flags =
-        [RouteConventions.KeepPrefix, RouteConventions.RedirectBarePath, GatewayConfigFilter.RequireTokenKey];
+    [
+        RouteConventions.KeepPrefix, RouteConventions.RedirectBarePath,
+        GatewayConfigFilter.RequireTokenKey, GatewayConfigFilter.RequireApiKey,
+    ];
 
     private static readonly string[] ClusterMetadataKeys =
     [
@@ -43,7 +47,7 @@ public sealed class ConfigChecks(
         }
         catch (Exception ex)
         {
-            return new CheckedConfig([], [], [], WrongValues(section, ex));
+            return new CheckedConfig([], [], [], [], WrongValues(section, ex));
         }
 
         // The filters add the environment or the host name, so YARP's checks and the ones for
@@ -92,16 +96,26 @@ public sealed class ConfigChecks(
             }
         }
 
+        var clients = new List<ApiClient>();
+        foreach (var child in configuration.GetSection("Clients").GetChildren())
+        {
+            if (Passes(ApiClientChecks.Problems(child), problems))
+            {
+                clients.Add(ApiClient.From(child));
+            }
+        }
+
         problems.AddRange(SamePathProblems(routes, redirects));
         problems.AddRange(AffinityKeyProblems(clusters.Values));
         problems.AddRange(LostEnvironments(config.Routes, inUse));
         if (problems.Count == 0)
         {
-            // A redirect can be followed only when every path is valid.
+            // These compare entries with each other, so every single one has to be right first.
             problems.AddRange(RedirectChecks.LoopProblems(routes, redirects));
+            problems.AddRange(ApiClientChecks.Problems(clients, routes));
         }
 
-        return new CheckedConfig(config.Routes, config.Clusters, redirects, problems.Distinct().ToList());
+        return new CheckedConfig(config.Routes, config.Clusters, redirects, clients, problems.Distinct().ToList());
     }
 
     /// <summary>YARP's reader is internal, so a small throwaway container gives access to it.</summary>

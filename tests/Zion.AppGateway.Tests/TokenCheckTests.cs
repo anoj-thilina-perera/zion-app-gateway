@@ -236,6 +236,35 @@ public sealed class TokenCheckTests(FakeKeycloak keycloak, BehaviourBackend back
     }
 
     [Fact]
+    public async Task A_route_can_need_both_a_token_and_an_api_key()
+    {
+        var key = ApiKey.Create();
+        var settings = DevAndQa(keycloak);
+        settings["ReverseProxy:Routes:ordersDev:Metadata:RequireApiKey"] = "true";
+        settings["Clients:mobile:Keys:0"] = ApiKey.Hash(key);
+        using var factory = Gateway(backend, settings);
+        var client = Client(factory);
+        var token = keycloak.CreateToken("dev", Audience, subject: "alice");
+
+        using var withoutKey = Request("/dev/orders/api/whoami", token);
+        var missingKey = await client.SendAsync(withoutKey);
+        Assert.Equal(HttpStatusCode.Unauthorized, missingKey.StatusCode);
+        Assert.Equal("ApiKey", missingKey.Headers.WwwAuthenticate.ToString());
+
+        using var withoutToken = Request("/dev/orders/api/whoami");
+        withoutToken.Headers.Add("X-Api-Key", key);
+        var missingToken = await client.SendAsync(withoutToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, missingToken.StatusCode);
+        Assert.StartsWith("Bearer", missingToken.Headers.WwwAuthenticate.ToString());
+
+        using var withBoth = Request("/dev/orders/api/whoami", token);
+        withBoth.Headers.Add("X-Api-Key", key);
+        var both = await client.SendAsync(withBoth);
+        Assert.Equal(HttpStatusCode.OK, both.StatusCode);
+        Assert.Equal("ok user-id=alice", await both.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Dev_and_qa_tokens_only_open_their_own_environment()
     {
         using var factory = Gateway(backend, DevAndQa(keycloak));

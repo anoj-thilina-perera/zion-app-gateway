@@ -72,6 +72,18 @@ public sealed class RouteFilesTests
     }
 
     [Fact]
+    public void Same_client_name_with_different_contents_is_refused()
+    {
+        var problems = Problems(
+            "{\"Clients\":{\"mobile\":{\"Keys\":[\"a\"]}}}",
+            "{\"Clients\":{\"mobile\":{\"Keys\":[\"b\"]}}}");
+
+        Assert.Equal(
+            ["Client 'mobile' is in routes.dev.json and in routes.qa.json, so one would replace the other. Give each its own name."],
+            problems);
+    }
+
+    [Fact]
     public void Same_contents_in_both_files_are_fine()
     {
         Assert.Empty(Problems(SameRoute, SameRoute));

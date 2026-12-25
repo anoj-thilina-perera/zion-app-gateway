@@ -10,6 +10,8 @@ namespace Zion.AppGateway.Tests;
 
 public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
 {
+    private const string ValidHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
     private readonly IConfigValidator _validator = factory.Services.GetRequiredService<IConfigValidator>();
 
     private static Dictionary<string, string?> Base() => new()
@@ -36,7 +38,10 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
                 continue;
             }
 
-            var fullKey = key.StartsWith("Gateway:", StringComparison.Ordinal) ? key : $"ReverseProxy:{key}";
+            var fullKey = key.StartsWith("Gateway:", StringComparison.Ordinal)
+                || key.StartsWith("Clients:", StringComparison.Ordinal)
+                    ? key
+                    : $"ReverseProxy:{key}";
             if (value is null)
             {
                 settings.Remove(fullKey);
@@ -100,7 +105,7 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Routes:dev-shop-api:Match:Path", "/shop/api/*", "Route 'dev-shop-api': '*' in '/shop/api/*' is not a wildcard here. End the path with '/{**catch-all}'.")]
     [InlineData("Routes:dev-shop-api:Match:Path", "/shop/api/{**rest}", "Route 'dev-shop-api': end the path '/shop/api/{**rest}' with '/{**catch-all}'. With another name the gateway doesn't strip the prefix.")]
     [InlineData("Routes:dev-shop-api:Match:Hosts:0", "https://shop-api-dev.example.com/", "Route 'dev-shop-api': 'https://shop-api-dev.example.com/' is not a host name. Leave out https:// and the path.")]
-    [InlineData("Routes:dev-shop-api:Metadata:Bogus", "true", "Route 'dev-shop-api' has an unknown Metadata key 'Bogus'. Known keys: Environment, KeepPrefix, RedirectBarePath, RequireToken.")]
+    [InlineData("Routes:dev-shop-api:Metadata:Bogus", "true", "Route 'dev-shop-api' has an unknown Metadata key 'Bogus'. Known keys: Environment, KeepPrefix, RedirectBarePath, RequireToken, RequireApiKey.")]
     [InlineData("Routes:dev-shop-api:Metadata:RedirectBarePath", "yes", "Route 'dev-shop-api': Metadata 'RedirectBarePath' is 'yes'. Use 'true' or 'false'.")]
     [InlineData("Routes:dev-shop-api:Metadata:Environment", "dev shop", "Route 'dev-shop-api': Metadata 'Environment' is 'dev shop'. Use one word, such as 'dev'.")]
     [InlineData("Routes:dev-shop-api:Match:Path", null, "Route 'dev-shop-api' requires Hosts or Path specified. Set the Path to '/{**catchall}' to match all requests.")]
@@ -424,6 +429,31 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
         Assert.Equal(500, result.Routes.Count);
         // It takes about 0.2 seconds. The limit leaves room for a busy build machine.
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10), $"Checking took {stopwatch.Elapsed}.");
+    }
+
+    [Fact]
+    public void Client_of_a_route_without_RequireApiKey_is_refused()
+    {
+        var result = Check(
+            ("Clients:a:Keys:0", ValidHash),
+            ("Clients:a:Routes:0", "dev-shop-api"));
+
+        Assert.Equal(
+            ["Client 'a' names the route 'dev-shop-api', which doesn't need a key. Add \"RequireApiKey\": \"true\" to it, or remove it here."],
+            result.Problems);
+    }
+
+    [Fact]
+    public void Bad_route_does_not_add_problems_about_clients_that_name_it()
+    {
+        var result = Check(
+            ("Routes:dev-shop-api:Match:Path", "shop/api/{**catch-all}"),
+            ("Clients:a:Keys:0", ValidHash),
+            ("Clients:a:Routes:0", "dev-shop-api"));
+
+        Assert.Equal(
+            ["Route 'dev-shop-api': the path 'shop/api/{**catch-all}' must start with '/'."],
+            result.Problems);
     }
 
     [Fact]

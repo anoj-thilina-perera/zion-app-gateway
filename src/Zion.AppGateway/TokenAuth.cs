@@ -127,14 +127,18 @@ public sealed class TokenAuth
                 return context.Resource is HttpContext http
                     && RouteOf(http) is { } route
                     && IsSetUpFor(route)
-                    && HttpMethods.IsOptions(http.Request.Method)
-                    && http.Request.Headers.ContainsKey("Origin")
-                    && http.Request.Headers.ContainsKey("Access-Control-Request-Method");
+                    && IsPreflight(http.Request);
             }));
         });
 
         services.AddSingleton(this);
     }
+
+    /// <summary>A browser preflight: OPTIONS with the CORS request headers. It carries no token or key.</summary>
+    internal static bool IsPreflight(HttpRequest request) =>
+        HttpMethods.IsOptions(request.Method)
+        && request.Headers.ContainsKey("Origin")
+        && request.Headers.ContainsKey("Access-Control-Request-Method");
 
     private static RouteConfig? RouteOf(HttpContext context) =>
         context.GetEndpoint()?.Metadata.GetMetadata<RouteModel>()?.Config;

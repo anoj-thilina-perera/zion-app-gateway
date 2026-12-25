@@ -14,6 +14,8 @@ public sealed class PrefixTransformProvider : ITransformProvider
 {
     private const string PrefixHeader = "X-Forwarded-Prefix";
     private const string UserIdHeader = "X-User-Id";
+    private const string ClientHeader = "X-Gateway-Client";
+    private const string ApiKeyHeader = "X-Api-Key";
 
     public void ValidateRoute(TransformRouteValidationContext context) { }
 
@@ -41,6 +43,25 @@ public sealed class PrefixTransformProvider : ITransformProvider
                 {
                     tc.ProxyRequest.Headers.TryAddWithoutValidation(UserIdHeader, userId);
                 }
+            }
+
+            return ValueTask.CompletedTask;
+        });
+
+        // Who called is known only from a checked API key and never from outside.
+        // X-Api-Key belongs to the backend on other routes, so it is dropped only where the gateway checks it.
+        var requiresKey = RouteConventions.IsSet(context.Route, GatewayConfigFilter.RequireApiKey);
+        context.AddRequestTransform(tc =>
+        {
+            tc.ProxyRequest.Headers.Remove(ClientHeader);
+            if (tc.HttpContext.Items.TryGetValue(ApiKeyMiddleware.ClientItem, out var value) && value is string client)
+            {
+                tc.ProxyRequest.Headers.TryAddWithoutValidation(ClientHeader, client);
+            }
+
+            if (requiresKey)
+            {
+                tc.ProxyRequest.Headers.Remove(ApiKeyHeader);
             }
 
             return ValueTask.CompletedTask;

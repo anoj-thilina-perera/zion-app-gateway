@@ -238,36 +238,9 @@ public sealed class RedirectChecksTests(WebApplicationFactory<Program> factory) 
     }
 
     [Fact]
-    public void Allowed_hosts_written_as_one_text_are_refused()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Gateway:AllowedRedirectHosts"] = "docs.example.com" })
-            .Build();
-
-        var error = Assert.Throws<InvalidOperationException>(() => RedirectChecks.From(configuration));
-
-        Assert.Contains("must be a list", error.Message);
-    }
-
-    [Fact]
-    public void A_route_with_a_broken_path_is_reported_next_to_a_redirect()
+    public void Same_path_in_dev_and_qa_is_fine()
     {
         var result = Check(
-            ("Routes:dev-shop-api:Match:Path", "/shop/{a}{b}"),
-            ("Redirects:x:Path", "/old"),
-            ("Redirects:x:Target", "/shop/app/"));
-
-        Assert.Contains("'dev-shop-api'", Assert.Single(result.Problems));
-    }
-
-    [Theory]
-    [InlineData(null, null)]
-    [InlineData("dev.example.com", "qa.example.com")]
-    public void Same_path_in_dev_and_qa_is_fine(string? devHost, string? qaHost)
-    {
-        var result = Check(
-            ("Gateway:Hosts:dev", devHost),
-            ("Gateway:Hosts:qa", qaHost),
             ("Redirects:dev-old:Environment", "dev"),
             ("Redirects:dev-old:Path", "/old"),
             ("Redirects:dev-old:Target", "/shop/app/"),

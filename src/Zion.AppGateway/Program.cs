@@ -11,6 +11,14 @@ using Yarp.ReverseProxy.Health;
 using Yarp.ReverseProxy.Model;
 using Zion.AppGateway;
 
+if (args is ["new-key"])
+{
+    var key = ApiKey.Create();
+    Console.WriteLine($"Key (give it to the client, it is not stored anywhere): {key}");
+    Console.WriteLine($"Hash (goes into Keys in the route file): {ApiKey.Hash(key)}");
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // One gateway for dev and QA: each environment's routes are in its own file.
@@ -38,6 +46,10 @@ tokenAuth.AddTo(builder.Services);
 
 var allowlist = BackendAllowlist.From(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(allowlist);
+
+// Request counts live in the memory of this instance, so a restart starts at zero.
+builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+builder.Services.AddSingleton<ApiClients>();
 
 // Routes and clusters are checked before they are used. A bad change to a route file is refused,
 // and the gateway keeps running with the last good configuration.
@@ -122,15 +134,22 @@ app.Use(async (context, next) =>
         failed ? LogLevel.Warning : LogLevel.Information,
         failed ? $" ({context.TraceIdentifier} {error!.Error}: {error.Exception?.Message})" : "");
 
-    void Log(LogLevel level, string detail, Exception? exception = null) => requestLog.Log(
-        level,
-        exception,
-        "{Method} {Path} -> {Status} in {Elapsed} ms{Error}",
-        context.Request.Method,
-        context.Request.Path,
-        context.Response.StatusCode,
-        Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds),
-        detail);
+    void Log(LogLevel level, string detail, Exception? exception = null)
+    {
+        var client = context.Items.TryGetValue(ApiKeyMiddleware.ClientItem, out var value) && value is string name
+            ? $" [client {name}]"
+            : "";
+        requestLog.Log(
+            level,
+            exception,
+            "{Method} {Path} -> {Status} in {Elapsed} ms{Client}{Error}",
+            context.Request.Method,
+            context.Request.Path,
+            context.Response.StatusCode,
+            Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+            client,
+            detail);
+    }
 });
 
 // Routing runs inside the log, so a request that fails while its route is picked is logged too.
@@ -141,6 +160,9 @@ app.MapGet("/healthz", (IHostEnvironment env) =>
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+// After the token check, so a refused token never reaches the key check and isn't counted.
+app.UseMiddleware<ApiKeyMiddleware>();
 
 app.UseMiddleware<BarePathRedirectMiddleware>();
 
@@ -157,8 +179,8 @@ app.MapReverseProxy(proxy =>
 ((IEndpointRouteBuilder)app).DataSources.Add(app.Services.GetRequiredService<RedirectEndpoints>());
 
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
-app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider, RedirectEndpoints redirects) =>
-    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules), "text/html; charset=utf-8"));
+app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider, RedirectEndpoints redirects, ApiClients clients) =>
+    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules, clients), "text/html; charset=utf-8"));
 
 app.Run();
 

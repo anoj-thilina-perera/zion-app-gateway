@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, and it can spread requests over several backends. It can check tokens, but that is off by default and set per route. It still doesn't limit requests, cache responses or include a web application firewall, so your backends still have to handle sign-in and access themselves on routes without a token check.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't cache responses or include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
 
 ## How dev and QA are told apart
 
@@ -41,8 +41,8 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running. If the route has [several backends](#several-backends), one that can't be reached is skipped.
-- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, and which routes require a token. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
-- **One log line per request:** method, path, status, duration, and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
+- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
+- **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
 - **WebSockets** work (turned on by the deploy script).
@@ -111,6 +111,7 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 - Use a different name in each file, for example `dev-orders-api` and `qa-orders-api`.
 - For a UI route, add `"RedirectBarePath": "true"` to `Metadata`.
 - To forward the full path without stripping the prefix (for example Keycloak under `/auth`), add `"KeepPrefix": "true"`.
+- To require an API key on the route, add `"RequireApiKey": "true"`. See [API keys](#api-keys).
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
 - For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
 - Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
@@ -192,7 +193,8 @@ It refuses:
 - a timeout or interval of a day or more, such as `"15"`, which .NET reads as 15 days. Write `"00:00:15"`
 - a `Gateway:Hosts` value that isn't a plain host name
 - a redirect target host that isn't on [the redirect host list](#redirect-rules), a rule that leads back to itself, a rule with the same path as a route, or a status other than 302, 301, 307 or 308
-- the same name in both route files with different contents, for routes, clusters and redirect rules, because one would silently replace the other
+- an [API client](#api-keys) without a key, with a key instead of its hash, or with the same key as another client, a limit that isn't a whole number above 0, or a route in `Routes` that doesn't exist or needs no key
+- the same name in both route files with different contents, for routes, clusters, redirect rules and clients, because one would silently replace the other
 
 It doesn't check whether a backend answers.
 
@@ -265,6 +267,37 @@ Two limits with `RequireToken`:
 
 - **WebSockets:** browsers can't send a token header when they open one, so don't use it on a route that serves WebSockets (SignalR).
 - **A UI on another address,** such as a local one: the gateway's own 401 has no CORS headers, so the browser reports a network error instead of a 401.
+
+## API keys
+
+An API key tells the gateway which program is calling, so you can limit each one or shut it out. Add `"RequireApiKey": "true"` to a route's `Metadata`, and only requests with a valid key in the `X-Api-Key` header reach its backend. List the clients in the route files, in a `Clients` section next to `ReverseProxy`:
+
+```json
+"Clients": {
+  "dev-mobile": {
+    "Environment": "dev",
+    "Routes": [ "dev-orders-api" ],
+    "Keys": [ "<hash of the key>" ],
+    "RequestsPerMinute": "60",
+    "RequestsPerDay": "10000"
+  }
+}
+```
+
+- **Create a key** with `dotnet run --project src/Zion.AppGateway -- new-key`, or `dotnet Zion.AppGateway.dll new-key` on the server. It prints the key, which you give to the client, and its hash, which goes into `Keys`. The key isn't stored anywhere, so a lost one can only be replaced.
+- **To change a key,** add the new hash next to the old one, let the client switch, then remove the old hash.
+- **To block a client,** remove its hash or the whole client. Then look at `/gateway/status`: if the change was refused because of a mistake elsewhere in the files, the old key still works.
+- **Which routes a client can use:** only those of its `Environment`, and only the ones in `Routes`. Leave out either one to drop that limit.
+- **Limits** are optional. All keys of a client count together, per clock minute and per day (UTC). Refused requests don't count, and changing the configuration doesn't reset the counts.
+- **Answers:** 401 without a valid key, 403 when the client can't use this route, and 429 over the limit, with the seconds to wait in `Retry-After`. Browser preflights pass without a key and aren't counted.
+- **The backend** gets the client's name in `X-Gateway-Client`, and never the key. The gateway drops that header when a caller sends it. On routes without `RequireApiKey`, `X-Api-Key` is passed on, because it can belong to the backend.
+- **With `RequireToken`** on the same route, a request needs both, and the token is checked first.
+
+What it doesn't do:
+
+- **Count across instances.** Each gateway instance counts on its own, so with two of them a client gets twice the limit. A restart starts at zero. Don't bill by these numbers.
+- **Stop an attack.** Requests without a valid key are refused, but nothing slows them down.
+- **Protect a web page's API.** Every visitor can read a key that's in a web page. Use `RequireToken` there.
 
 ## Trusted proxies
 
