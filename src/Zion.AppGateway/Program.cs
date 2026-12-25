@@ -39,7 +39,9 @@ builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = maxBodyMb * 
 // Outside App Service only the proxies in Gateway:TrustedProxies are believed, so a client
 // cannot fake its IP before IP rules, rate limits or Cloudflare are added.
 var trustedProxies = TrustedProxyPolicy.From(builder.Configuration, builder.Environment);
-builder.Services.Configure<ForwardedHeadersOptions>(trustedProxies.Apply);
+
+// ASPNETCORE_FORWARDEDHEADERS_ENABLED would read them once more, and believe one sender too many.
+builder.Services.Configure<ForwardedHeadersOptions>(o => o.ForwardedHeaders = ForwardedHeaders.None);
 
 // Settings are checked here, so a mistake stops the gateway at startup instead of failing every request.
 var tokenAuth = TokenAuth.From(builder.Configuration, builder.Environment);
@@ -96,7 +98,7 @@ var app = builder.Build();
 // Reads the first configuration. When it is bad, the gateway stops here and lists every problem.
 app.Services.GetRequiredService<CheckedConfigProvider>();
 
-app.UseForwardedHeaders();
+trustedProxies.UseIn(app);
 
 // One line per request: method, path, status and duration, plus the error when there was one.
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Requests");

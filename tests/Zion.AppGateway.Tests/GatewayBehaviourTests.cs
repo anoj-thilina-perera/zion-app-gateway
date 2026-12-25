@@ -3,9 +3,11 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Yarp.ReverseProxy;
 using Yarp.ReverseProxy.Model;
 using Zion.AppGateway;
@@ -347,6 +349,84 @@ public sealed class TrustedProxyTests
         var config = new ConfigurationBuilder().Build();
 
         Assert.True(TrustedProxyPolicy.From(config, new TestEnvironment("Development")).TrustAny);
+    }
+
+    // 203.0.113.9 is the user, 198.51.100.1 Cloudflare, 169.254.0.1 the front end of App Service.
+    [Theory]
+    [InlineData("203.0.113.9, 198.51.100.1:4711", "203.0.113.9")]
+    [InlineData("1.1.1.1, 203.0.113.9, 198.51.100.1", "203.0.113.9")]
+    [InlineData("1.1.1.1, 203.0.113.9", "203.0.113.9")]
+    [InlineData("203.0.113.9", "203.0.113.9")]
+    public async Task On_app_service_a_list_adds_the_proxies_in_front_of_it(string forwardedFor, string expected)
+    {
+        var result = await ReadAsync(OnAppService("198.51.100.0/24"), "169.254.0.1", forwardedFor);
+
+        Assert.Equal((expected, "https"), result);
+    }
+
+    [Theory]
+    [InlineData()]
+    [InlineData("*")]
+    public async Task On_app_service_without_a_list_only_the_last_address_is_believed(params string[] entries)
+    {
+        var result = await ReadAsync(OnAppService(entries), "169.254.0.1", "1.1.1.1, 203.0.113.9");
+
+        Assert.Equal(("203.0.113.9", "https"), result);
+    }
+
+    [Theory]
+    [InlineData("10.0.0.5", "203.0.113.9, 198.51.100.1, 10.0.0.6", "203.0.113.9", "https")]
+    [InlineData("10.0.0.5", "1.1.1.1, 203.0.113.9, 10.0.0.6", "203.0.113.9", "https")]
+    [InlineData("203.0.113.9", "1.1.1.1", "203.0.113.9", "http")]
+    public async Task Elsewhere_every_proxy_on_the_list_is_believed_and_nobody_else(
+        string sender, string forwardedFor, string expected, string scheme)
+    {
+        var settings = Settings("10.0.0.0/8", "198.51.100.1");
+
+        Assert.Equal((expected, scheme), await ReadAsync(settings, sender, forwardedFor));
+    }
+
+    [Fact]
+    public void The_switch_of_asp_net_core_does_not_read_the_headers_once_more()
+    {
+        using var factory = new BehaviourGatewayFactory("http://127.0.0.1:1/")
+            .WithWebHostBuilder(builder => builder.UseSetting("ForwardedHeaders_Enabled", "true"));
+
+        var options = factory.Services.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
+
+        Assert.Equal(ForwardedHeaders.None, options.ForwardedHeaders);
+    }
+
+    [Fact]
+    public async Task Elsewhere_without_a_list_nobody_is_believed()
+    {
+        Assert.Equal(("10.0.0.5", "http"), await ReadAsync(Settings(), "10.0.0.5", "203.0.113.9"));
+    }
+
+    private static Dictionary<string, string?> Settings(params string[] entries) =>
+        entries.Select((entry, index) => (entry, index))
+            .ToDictionary(item => $"Gateway:TrustedProxies:{item.index}", item => (string?)item.entry);
+
+    private static Dictionary<string, string?> OnAppService(params string[] entries) =>
+        new(Settings(entries)) { ["WEBSITE_HOSTNAME"] = "gateway.azurewebsites.net" };
+
+    /// <summary>The client address and scheme that the rest of the gateway sees.</summary>
+    private static async Task<(string? Address, string Scheme)> ReadAsync(
+        Dictionary<string, string?> settings, string sender, string forwardedFor)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var app = new ApplicationBuilder(services);
+        TrustedProxyPolicy.From(configuration, new TestEnvironment("Production")).UseIn(app);
+        app.Run(_ => Task.CompletedTask);
+
+        var context = new DefaultHttpContext();
+        context.Request.Scheme = "http";
+        context.Connection.RemoteIpAddress = IPAddress.Parse(sender);
+        context.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        context.Request.Headers["X-Forwarded-Proto"] = "https";
+        await app.Build()(context);
+        return (context.Connection.RemoteIpAddress?.ToString(), context.Request.Scheme);
     }
 
     [Fact]

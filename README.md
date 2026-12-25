@@ -427,7 +427,8 @@ You need this only when a page on another address calls the gateway from a brows
 
 - On App Service and in Development/Test the setting can be left out: the front end is trusted.
 - **Anywhere else the setting is required.** Without it the forwarded headers are ignored, so a client cannot fake its IP. Use `"*"` to trust every sender.
-- Set it (`Gateway__TrustedProxies__0`, `__1`, ...) before adding IP rules, rate limits or Cloudflare in front.
+- **With several proxies in a row,** list all of them. The gateway goes back from the last one and stops at the first address that isn't on the list. That one is the client.
+- **Cloudflare in front of App Service:** list only [Cloudflare's ranges](https://www.cloudflare.com/ips/). App Service's own front end is trusted anyway. Without the list, backends get Cloudflare's address instead of the user's. App Service settings work too: `Gateway__TrustedProxies__0`, `__1`, and so on.
 
 ## Allowed backends
 
