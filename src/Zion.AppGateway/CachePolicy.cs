@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Net.Http.Headers;
@@ -28,6 +29,9 @@ public sealed class CachePolicy(CheckedConfigProvider configuration) : IOutputCa
     [
         HeaderNames.Authorization, "X-Api-Key", HeaderNames.Range, HeaderNames.Upgrade,
     ];
+
+    // The cookie of a split route is sent to the other routes too, and says nothing about the user.
+    private static readonly Regex GroupCookieOnly = new($@"^{SplitMiddleware.GroupCookie}=[0-9]{{1,2}}\z");
 
     /// <summary>How long the route's answers are kept, or null when it has no cache.</summary>
     public static int? SecondsOf(RouteConfig? route) =>
@@ -109,6 +113,8 @@ public sealed class CachePolicy(CheckedConfigProvider configuration) : IOutputCa
         return HttpMethods.IsGet(http.Request.Method)
             && http.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody != true
             && !BypassHeaders.Any(headers.ContainsKey)
-            && (headers.Cookie.Count == 0 || RouteConventions.IsSet(route, GatewayConfigFilter.CacheIgnoreCookiesKey));
+            && (headers.Cookie.Count == 0
+                || GroupCookieOnly.IsMatch(headers.Cookie.ToString())
+                || RouteConventions.IsSet(route, GatewayConfigFilter.CacheIgnoreCookiesKey));
     }
 }

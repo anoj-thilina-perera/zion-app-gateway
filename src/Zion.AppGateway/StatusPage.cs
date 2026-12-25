@@ -15,6 +15,7 @@ namespace Zion.AppGateway;
 /// It also shows a route's mock response in place of its cluster.
 /// It also shows when the configuration in use was loaded and whether the last change was refused.
 /// It also shows the cache time per route.
+/// It also shows a route's split cluster and its percent.
 /// </summary>
 public static class StatusPage
 {
@@ -138,9 +139,11 @@ public static class StatusPage
                 ? """<td class="unknown">none</td>"""
                 : $"<td>{WebUtility.HtmlEncode(corsRule)}</td>";
             var mockName = route.Config.Metadata?.GetValueOrDefault(GatewayConfigFilter.MockKey);
-            var clusterCell = string.IsNullOrWhiteSpace(mockName)
-                ? $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td>"
-                : $"<td class=\"unknown\">mock <code>{WebUtility.HtmlEncode(mockName)}</code></td>";
+            var clusterCell = !string.IsNullOrWhiteSpace(mockName)
+                ? $"<td class=\"unknown\">mock <code>{WebUtility.HtmlEncode(mockName)}</code></td>"
+                : SplitMiddleware.SplitOf(route.Config) is { } split
+                    ? $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code>, {split.Percent.ToString(CultureInfo.InvariantCulture)}% <code>{WebUtility.HtmlEncode(split.Cluster)}</code></td>"
+                    : $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td>";
             var cache = string.IsNullOrWhiteSpace(mockName) && CachePolicy.SecondsOf(route.Config) is { } cacheSeconds
                 ? $"<td>{cacheSeconds} s</td>"
                 : """<td class="unknown">none</td>""";

@@ -117,12 +117,12 @@ public sealed class PrefixTransformProvider : ITransformProvider
         // A backend that doesn't know about the prefix redirects to "/login" and sets cookies on "/".
         // Rewrite both so links and sign-in work, and dev and QA stop overwriting each other's cookies.
         var appPath = RouteConventions.GetAppPath(context.Route, prefix);
-        var backends = context.Cluster?.Destinations?.Values
-            .Select(d => d.Address)
-            .OfType<string>() ?? Enumerable.Empty<string>();
-        var rewriter = new ResponseRewriter(prefix, appPath, backends);
         context.AddResponseTransform(tc =>
         {
+            // The cluster of this request, because a split route has two.
+            var backends = tc.HttpContext.GetReverseProxyFeature().Cluster.Config.Destinations?.Values.Select(d => d.Address) ?? [];
+            var rewriter = new ResponseRewriter(prefix, appPath, backends);
+
             // YARP runs response transforms after it has copied the backend's headers onto the
             // response (HeadersCopied), so that is the header set to change.
             var headers = tc.HttpContext.Response.Headers;

@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses, response caching and CORS rules, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses, response caching and CORS rules, and it can spread requests over several backends and send part of the traffic to a new version. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
 
 ## How dev and QA are told apart
 
@@ -42,7 +42,7 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running. If the route has [several backends](#several-backends), one that can't be reached is skipped.
 - **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, which routes cache their answers and for how long, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
-- **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), `[cache]` if the answer came from the [cache](#response-caching), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
+- **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), `[cache]` for a [cached answer](#response-caching), `[split <cluster>]` for the second cluster of a [split route](#traffic-splitting), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
 - **WebSockets** work (turned on by the deploy script).
@@ -115,6 +115,7 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 - To allow a page on another address to call the route from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
 - To give a fixed answer instead of calling a backend, add `"Mock": "<name>"`. See [Mock responses](#mock-responses).
 - To keep a backend's answers in memory for a while, add `"CacheSeconds": "60"` to `Metadata`. See [Response caching](#response-caching).
+- To send part of the traffic of the route to another cluster, add `"SplitCluster": "<cluster>"` and `"SplitPercent": "10"` to `Metadata`. See [Traffic splitting](#traffic-splitting).
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
 - For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
 - Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
@@ -147,6 +148,26 @@ A cluster can have several backends, and the gateway spreads the requests over t
 - **Sticky sessions** (`SessionAffinity`) keep a browser on the same backend. You only need them when a backend keeps something in memory, such as sessions, or for SignalR.
   - The gateway sets a cookie named `sticky-<cluster>`, which also works with several gateway instances. Each cluster has its own, so an app's UI and API are balanced separately.
   - When a backend is down, its users move to another one and get a new cookie. What was only in its memory is lost.
+
+## Traffic splitting
+
+A route can send part of its traffic to a second cluster, so you can try a new version with a few users first. Add the new cluster to `Clusters` and two settings to the route:
+
+```json
+"dev-orders-api": {
+  "ClusterId": "dev-orders-api",
+  "Match": { "Path": "/orders/api/{**catch-all}" },
+  "Metadata": { "Environment": "dev", "SplitCluster": "dev-orders-v2", "SplitPercent": "10" }
+}
+```
+
+- **The share:** `SplitPercent` is a whole number from 0 to 100. To go back, set it to 0. To finish, make the new cluster the `ClusterId` and remove both settings. Changes work without a restart.
+- **Every browser stays on one version.** It gets a group from 0 to 99 in the cookie `gateway-group`, which lasts 30 days. Groups below `SplitPercent` get the new version, so going from 10 to 50 moves nobody back.
+- **A UI and its API:** give both routes the same percentage. They share the cookie, so a user gets the same version of both.
+- **Without the cookie,** every request gets a new group. That happens with clients that don't keep cookies, and with pages on another site that call the API.
+- **To test one version,** set the cookie yourself: `gateway-group=0` for the new one, `gateway-group=99` for the old one. Users can do that too, so a new version isn't secret.
+- **If the new version can't be reached,** its users get the old one, and the gateway tries the new one again after a minute. That covers a backend that is down, not one that answers with errors: for that, add a [health check](#several-backends) to its cluster.
+- **Limits:** it can't be used together with `CacheSeconds`, and a mocked route gives only its mock response.
 
 ## Redirect rules
 
@@ -256,6 +277,7 @@ It refuses:
 - an origin with a path or a last `/`, `*` together with `Credentials` or other origins, a route that names a rule that doesn't exist, a rule that no route uses, or the YARP setting `CorsPolicy`
 - a [mock response](#mock-responses) with another status, with a body for status 204 or 205, or with a header that can't be sent or that the gateway sets itself, and a route that names a mock that doesn't exist
 - a `CacheSeconds` that isn't a whole number from 1 to 86400, or a route with `CacheSeconds` and `RequireToken` or `RequireApiKey`
+- a `SplitCluster` without `SplitPercent` or the other way round, a `SplitPercent` that isn't a whole number from 0 to 100, or a route with `SplitPercent` and `CacheSeconds`
 - the same name in both route files with different contents, for routes, clusters, redirect rules, clients, CORS rules and mocks, because one would silently replace the other
 
 It doesn't check whether a backend answers.

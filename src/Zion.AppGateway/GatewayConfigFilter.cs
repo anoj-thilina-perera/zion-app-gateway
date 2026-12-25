@@ -39,6 +39,12 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     /// <summary>Route metadata: "true" also uses the cache for requests with cookies.</summary>
     public const string CacheIgnoreCookiesKey = "CacheIgnoreCookies";
 
+    /// <summary>Route metadata: a second cluster that gets part of the traffic, such as a new version.</summary>
+    public const string SplitClusterKey = "SplitCluster";
+
+    /// <summary>Route metadata: how many percent of the traffic go to the second cluster.</summary>
+    public const string SplitPercentKey = "SplitPercent";
+
     /// <summary>Route metadata: "true" means the route needs the API key of a client (section "Clients").</summary>
     public const string RequireApiKey = "RequireApiKey";
 

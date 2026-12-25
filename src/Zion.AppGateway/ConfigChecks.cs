@@ -418,13 +418,15 @@ public sealed class ConfigChecks(
             {
                 // CorsChecks and MockChecks look for the entry with this name.
             }
-            else if (key.Equals(GatewayConfigFilter.CacheSecondsKey, StringComparison.OrdinalIgnoreCase))
+            else if (key.Equals(GatewayConfigFilter.CacheSecondsKey, StringComparison.OrdinalIgnoreCase)
+                || key.Equals(GatewayConfigFilter.SplitClusterKey, StringComparison.OrdinalIgnoreCase)
+                || key.Equals(GatewayConfigFilter.SplitPercentKey, StringComparison.OrdinalIgnoreCase))
             {
-                // CacheChecks looks at the value.
+                // CacheChecks and SplitChecks look at the value.
             }
             else if (!Flags.Contains(key, StringComparer.OrdinalIgnoreCase))
             {
-                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, CacheSeconds, {string.Join(", ", Flags)}.";
+                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, CacheSeconds, SplitCluster, SplitPercent, {string.Join(", ", Flags)}.";
             }
             else if (!bool.TryParse(value, out _))
             {
@@ -443,6 +445,11 @@ public sealed class ConfigChecks(
         }
 
         foreach (var problem in CacheChecks.Problems(route))
+        {
+            yield return problem;
+        }
+
+        foreach (var problem in SplitChecks.Problems(route, clusters))
         {
             yield return problem;
         }

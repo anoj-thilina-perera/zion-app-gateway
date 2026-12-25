@@ -157,13 +157,15 @@ app.Use(async (context, next) =>
         requestLog.Log(
             level,
             exception,
-            "{Method} {Path} -> {Status} in {Elapsed} ms{Client}{Cache}{Error}",
+            "{Method} {Path} -> {Status} in {Elapsed} ms{Client}{Source}{Error}",
             context.Request.Method,
             context.Request.Path,
             context.Response.StatusCode,
             Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds),
             client,
-            context.Items.ContainsKey(CachePolicy.HitItem) ? " [cache]" : "",
+            context.Items.ContainsKey(CachePolicy.HitItem) ? " [cache]"
+                : context.Features.Get<SplitChoice>() is { } split ? $" [split {split.Cluster}]"
+                : "",
             detail);
     }
 });
@@ -191,9 +193,11 @@ app.UseMiddleware<MockMiddleware>();
 // Only routes with Metadata "CacheSeconds" use it (see CachePolicy).
 app.UseOutputCache();
 
-// The last three are what MapReverseProxy() adds by itself. Failover comes first, so it can run them again.
+// The last three are what MapReverseProxy() adds by itself. Failover comes before them, so it can run
+// them again, and the split before that, so failover stays in the cluster that was picked.
 app.MapReverseProxy(proxy =>
 {
+    proxy.UseMiddleware<SplitMiddleware>();
     proxy.UseMiddleware<FailoverMiddleware>();
     proxy.UseSessionAffinity();
     proxy.UseLoadBalancing();

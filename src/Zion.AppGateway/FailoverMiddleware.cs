@@ -23,6 +23,7 @@ public sealed class FailoverMiddleware(RequestDelegate next, IDestinationHealthU
         var cluster = context.GetRouteModel().Cluster!;
         var originalKeys = context.Items.Keys.ToHashSet();
         var tried = new List<DestinationState>();
+        var split = context.Features.Get<SplitChoice>();
 
         while (true)
         {
@@ -41,7 +42,7 @@ public sealed class FailoverMiddleware(RequestDelegate next, IDestinationHealthU
             if (!CouldNotConnect(error.Exception)
                 || context.RequestAborted.IsCancellationRequested
                 || failed is null
-                || cluster.DestinationsState.AllDestinations.Count == 1)
+                || (cluster.DestinationsState.AllDestinations.Count == 1 && split is null))
             {
                 return;
             }
@@ -57,7 +58,7 @@ public sealed class FailoverMiddleware(RequestDelegate next, IDestinationHealthU
             var remaining = cluster.DestinationsState.AvailableDestinations
                 .Where(destination => !tried.Contains(destination))
                 .ToList();
-            if (remaining.Count == 0)
+            if (remaining.Count == 0 && split is null)
             {
                 return;
             }
@@ -72,6 +73,15 @@ public sealed class FailoverMiddleware(RequestDelegate next, IDestinationHealthU
                 error.Exception?.Message.ReplaceLineEndings(" "));
 
             ResetRequest(context, proxy, remaining, originalKeys);
+            if (remaining.Count == 0)
+            {
+                // The new version is down, so the request goes to the route's own cluster.
+                cluster = split!.Route.Cluster!;
+                context.ReassignProxyRequest(split.Route, cluster);
+                proxy = context.GetReverseProxyFeature();
+                context.Features.Set<SplitChoice>(null);
+                split = null;
+            }
         }
     }
 
