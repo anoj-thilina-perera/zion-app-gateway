@@ -4,10 +4,11 @@
 
 .DESCRIPTION
   Creates the gateway's resource group and web app if they don't exist. The app runs on a Linux
-  App Service plan that you already have (Basic or higher), so there's no new plan to pay for.
+  App Service plan that you already have, so there's no new plan to pay for. Use Basic or higher.
+  The Free tier (F1) is enough for a trial: Always On stays off there, because it isn't offered.
   Then applies the settings the gateway needs, zip-deploys the build and checks /healthz.
   Every az call names the subscription, so the CLI's default subscription is never used or changed.
-  Works in Windows PowerShell 5.1 and PowerShell 7.
+  Works in Windows PowerShell 5.1 and PowerShell 7, also on Linux.
 
   By default dev and QA are told apart by the first path segment (/dev/..., /qa/...).
   To use one host name per environment instead, bind the custom domains to the app first,
@@ -41,7 +42,7 @@ function Invoke-Az {
 }
 
 $root    = $PSScriptRoot
-$project = Join-Path $root 'src\Zion.AppGateway'
+$project = Join-Path $root 'src/Zion.AppGateway'
 $publish = Join-Path $root 'publish'
 $zip     = Join-Path $root 'gateway.zip'
 
@@ -76,15 +77,21 @@ if ((Invoke-Az group exists --subscription $Subscription -n $ResourceGroup) -ne 
 }
 
 Write-Host "== Web app $AppName" -ForegroundColor Cyan
-$planId = Invoke-Az appservice plan show --subscription $Subscription -g $PlanResourceGroup -n $PlanName --query id -o tsv
+$plan = Invoke-Az appservice plan show --subscription $Subscription -g $PlanResourceGroup -n $PlanName -o json | Out-String | ConvertFrom-Json
+if (-not $plan) { throw "There's no App Service plan $PlanName in $PlanResourceGroup" }
+$alwaysOn = 'true'
+if ($plan.sku.tier -in 'Free', 'Shared') {
+    $alwaysOn = 'false'
+    Write-Host "$PlanName is on the $($plan.sku.tier) tier, so Always On stays off. Use Basic or higher for real traffic." -ForegroundColor Yellow
+}
 $existing = Invoke-Az webapp list --subscription $Subscription -g $ResourceGroup --query "[?name=='$AppName'].name" -o tsv
 if (-not $existing) {
     Write-Host "Creating $AppName on $PlanName ($PlanResourceGroup)"
-    Invoke-Az webapp create --subscription $Subscription -g $ResourceGroup -n $AppName -p $planId --runtime 'DOTNETCORE:10.0' | Out-Null
+    Invoke-Az webapp create --subscription $Subscription -g $ResourceGroup -n $AppName -p $($plan.id) --runtime 'DOTNETCORE:10.0' | Out-Null
 }
 
 Invoke-Az webapp config set --subscription $Subscription -g $ResourceGroup -n $AppName `
-    --always-on true --web-sockets-enabled true --http20-enabled true `
+    --always-on $alwaysOn --web-sockets-enabled true --http20-enabled true `
     --min-tls-version 1.2 --ftps-state Disabled `
     --startup-file 'dotnet Zion.AppGateway.dll' | Out-Null
 Invoke-Az webapp config set --subscription $Subscription -g $ResourceGroup -n $AppName `

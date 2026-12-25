@@ -303,18 +303,29 @@ For all instances together and for a longer time, use Application Insights: add 
 
 ## Deploy to Azure App Service
 
-You need an existing Linux App Service plan, Basic or higher, because the script turns on Always On.
+You need the .NET 10 SDK, PowerShell, the Azure CLI and an existing Linux App Service plan. Use Basic or higher for real traffic. [The Free tier](#the-free-tier) is enough for a trial.
 
 ```powershell
 az login
 .\deploy.ps1 -Subscription <subscription> -ResourceGroup <group> -AppName <app> -PlanName <plan>
 ```
 
-The script runs the tests and publishes a Release build. If they don't exist, it creates the resource group and the web app on your plan. Every `az` call names the subscription, so your CLI's default subscription isn't used. It's safe to run again. It then sets Always On, WebSockets, HTTP/2, HTTPS only, TLS 1.2, FTPS off and `/healthz` as the health check path. Finally it zip-deploys the build and checks `/healthz`.
+The script runs the tests and publishes a Release build. If they don't exist, it creates the resource group and the web app on your plan. Every `az` call names the subscription, so your CLI's default subscription isn't used. It's safe to run again. It then sets Always On (not on the Free tier), WebSockets, HTTP/2, HTTPS only, TLS 1.2, FTPS off and `/healthz` as the health check path. Finally it zip-deploys the build and checks `/healthz`.
 
 - If the plan is in another resource group, add `-PlanResourceGroup`.
 - The default region is `southeastasia`. Change it with `-Location`.
 - To send telemetry to Application Insights, see [Monitoring](#monitoring).
+
+### The Free tier
+
+On a Free plan (F1), the script leaves Always On off, because Azure doesn't offer it there. That changes how the gateway behaves:
+
+- **It stops after 20 minutes without requests.** The next request has to wait until it has started again. The traffic table, cached answers and the counters for limits start from zero.
+- **It gets 60 minutes of processor time a day,** and at most 3 in any 5 minutes. After that, Azure answers every request with a 403 until the limit resets. For the daily limit, that's midnight UTC.
+- **At most 165 MB of outgoing data a day and 5 WebSocket connections** at a time.
+- **No custom domains,** so only path mode (`/dev/...`, `/qa/...`) works.
+
+To move to Basic later, change the plan's tier and run the script again, so it turns on Always On. The [limits of every tier](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits) are in Microsoft's docs.
 
 ## Token checks (optional)
 
