@@ -13,9 +13,10 @@ public sealed record CheckedConfig(
     IReadOnlyList<RedirectRule> Redirects,
     IReadOnlyList<ApiClient> Clients,
     IReadOnlyList<CorsRule> CorsRules,
+    IReadOnlyList<MockResponse> Mocks,
     IReadOnlyList<string> Problems)
 {
-    public static CheckedConfig Refused(IReadOnlyList<string> problems) => new([], [], [], [], [], problems);
+    public static CheckedConfig Refused(IReadOnlyList<string> problems) => new([], [], [], [], [], [], problems);
 }
 
 /// <summary>
@@ -74,7 +75,7 @@ public sealed class ConfigChecks(
         {
             var id = route.RouteId;
             if (Passes(RouteProblems(section.GetSection($"Routes:{id}"), route, clusters), problems)
-                && Filtered(route, (filter, item) => filter.ConfigureRouteAsync(item, clusters[route.ClusterId!], default), problems) is { } filtered)
+                && Filtered(route, (filter, item) => filter.ConfigureRouteAsync(item, clusters.GetValueOrDefault(route.ClusterId ?? ""), default), problems) is { } filtered)
             {
                 routes.Add(filtered);
                 problems.AddRange(YarpProblems("Route", id, validator.ValidateRouteAsync(filtered)));
@@ -118,6 +119,15 @@ public sealed class ConfigChecks(
             }
         }
 
+        var mocks = new List<MockResponse>();
+        foreach (var child in configuration.GetSection("Mocks").GetChildren())
+        {
+            if (Passes(MockChecks.Problems(child), problems))
+            {
+                mocks.Add(MockResponse.From(child));
+            }
+        }
+
         problems.AddRange(SamePathProblems(routes, redirects));
         problems.AddRange(AffinityKeyProblems(clusters.Values));
         problems.AddRange(LostEnvironments(config.Routes, inUse));
@@ -127,9 +137,10 @@ public sealed class ConfigChecks(
             problems.AddRange(RedirectChecks.LoopProblems(routes, redirects));
             problems.AddRange(ApiClientChecks.Problems(clients, routes));
             problems.AddRange(CorsChecks.Problems(corsRules, routes));
+            problems.AddRange(MockChecks.Problems(mocks, routes));
         }
 
-        return new CheckedConfig(config.Routes, config.Clusters, redirects, clients, corsRules, problems.Distinct().ToList());
+        return new CheckedConfig(config.Routes, config.Clusters, redirects, clients, corsRules, mocks, problems.Distinct().ToList());
     }
 
     /// <summary>YARP's reader is internal, so a small throwaway container gives access to it.</summary>
@@ -352,7 +363,11 @@ public sealed class ConfigChecks(
 
         if (string.IsNullOrWhiteSpace(route.ClusterId))
         {
-            yield return $"{what} has no ClusterId.";
+            // A route with a mock response can be there before its backend is.
+            if (route.Metadata?.ContainsKey(GatewayConfigFilter.MockKey) != true)
+            {
+                yield return $"{what} has no ClusterId.";
+            }
         }
         else if (!clusters.ContainsKey(route.ClusterId))
         {
@@ -397,13 +412,14 @@ public sealed class ConfigChecks(
                     yield return $"{what}: Metadata 'Environment' is '{value}'. Use one word, such as 'dev'.";
                 }
             }
-            else if (key.Equals(GatewayConfigFilter.CorsKey, StringComparison.OrdinalIgnoreCase))
+            else if (key.Equals(GatewayConfigFilter.CorsKey, StringComparison.OrdinalIgnoreCase)
+                || key.Equals(GatewayConfigFilter.MockKey, StringComparison.OrdinalIgnoreCase))
             {
-                // CorsChecks looks for the rule with this name.
+                // CorsChecks and MockChecks look for the entry with this name.
             }
             else if (!Flags.Contains(key, StringComparer.OrdinalIgnoreCase))
             {
-                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, {string.Join(", ", Flags)}.";
+                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, {string.Join(", ", Flags)}.";
             }
             else if (!bool.TryParse(value, out _))
             {

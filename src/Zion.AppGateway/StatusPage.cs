@@ -12,6 +12,7 @@ namespace Zion.AppGateway;
 /// because the page needs no login. Useful when a 502 leaves you guessing which backend is down.
 /// It also shows whether token checks are on and, per route, whether a token is required and set up.
 /// It also shows the API key requirement and CORS rule per route and, in Development, the clients and their numbers.
+/// It also shows a route's mock response in place of its cluster.
 /// It also shows when the configuration in use was loaded and whether the last change was refused.
 /// </summary>
 public static class StatusPage
@@ -135,11 +136,15 @@ public static class StatusPage
             var cors = string.IsNullOrWhiteSpace(corsRule)
                 ? """<td class="unknown">none</td>"""
                 : $"<td>{WebUtility.HtmlEncode(corsRule)}</td>";
+            var mockName = route.Config.Metadata?.GetValueOrDefault(GatewayConfigFilter.MockKey);
+            var clusterCell = string.IsNullOrWhiteSpace(mockName)
+                ? $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td>"
+                : $"<td class=\"unknown\">mock <code>{WebUtility.HtmlEncode(mockName)}</code></td>";
             html.Append($$"""
                 <tr><td><code>{{WebUtility.HtmlEncode(route.Config.RouteId)}}</code></td>
                 <td><code>{{WebUtility.HtmlEncode(path)}}</code></td>
                 <td>{{WebUtility.HtmlEncode(hosts)}}</td>
-                <td><code>{{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}}</code></td>
+                {{clusterCell}}
                 {{token}}{{apiKey}}{{cors}}</tr>
                 """);
         }

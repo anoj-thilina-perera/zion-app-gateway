@@ -1,4 +1,8 @@
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.FileProviders;
 
 namespace Zion.AppGateway;
@@ -18,7 +22,11 @@ public static class RouteFiles
         ("Redirects", "Redirect"),
         ("Clients", "Client"),
         ("Cors", "CORS rule"),
+        ("Mocks", "Mock"),
     ];
+
+    // The default also escapes letters such as é and characters such as <.
+    private static readonly JsonSerializerOptions ReadableJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public static IConfigurationBuilder AddRouteFiles(this IConfigurationBuilder builder)
     {
@@ -27,12 +35,12 @@ public static class RouteFiles
             // When a changed file is broken, .NET empties its values and throws where nobody sees it.
             // The next change to the other file would then take all its routes offline. The check
             // below reports the problem instead.
-            builder.AddJsonFile(source =>
+            builder.Add(new RouteFileSource
             {
-                source.Path = name;
-                source.Optional = false;
-                source.ReloadOnChange = true;
-                source.OnLoadException = context => context.Ignore = true;
+                Path = name,
+                Optional = false,
+                ReloadOnChange = true,
+                OnLoadException = context => context.Ignore = true,
             });
         }
 
@@ -75,7 +83,7 @@ public static class RouteFiles
         try
         {
             using var stream = file.CreateReadStream();
-            return new ConfigurationBuilder().AddJsonStream(stream).Build();
+            return new ConfigurationBuilder().AddJsonStream(WithBodiesAsText(stream)).Build();
         }
         catch (FileNotFoundException)
         {
@@ -141,6 +149,31 @@ public static class RouteFiles
             .Where(pair => pair.Key.Length > 0)
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Lets the Body of a mock response be written as JSON. .NET keeps only texts, so it would
+    /// turn the number 1 into "1" and lose which values were lists.
+    /// </summary>
+    private static MemoryStream WithBodiesAsText(Stream file)
+    {
+        using var reader = new StreamReader(file);
+        var root = JsonNode.Parse(
+            reader.ReadToEnd(),
+            new JsonNodeOptions { PropertyNameCaseInsensitive = true },
+            new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        if (root is JsonObject && root["Mocks"] is JsonObject mocks)
+        {
+            foreach (var mock in mocks.Select(pair => pair.Value).OfType<JsonObject>())
+            {
+                if (mock["Body"] is { } body && body.GetValueKind() != JsonValueKind.String)
+                {
+                    mock["Body"] = body.ToJsonString(ReadableJson);
+                }
+            }
+        }
+
+        return new MemoryStream(Encoding.UTF8.GetBytes(root?.ToJsonString() ?? "null"));
+    }
+
     private static JsonException? FindJsonException(Exception exception)
     {
         for (var current = exception; current is not null; current = current.InnerException)
@@ -152,5 +185,19 @@ public static class RouteFiles
         }
 
         return null;
+    }
+
+    private sealed class RouteFileSource : JsonConfigurationSource
+    {
+        public override IConfigurationProvider Build(IConfigurationBuilder builder)
+        {
+            EnsureDefaults(builder);
+            return new RouteFileProvider(this);
+        }
+    }
+
+    private sealed class RouteFileProvider(RouteFileSource source) : JsonConfigurationProvider(source)
+    {
+        public override void Load(Stream stream) => base.Load(WithBodiesAsText(stream));
     }
 }

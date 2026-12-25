@@ -210,6 +210,10 @@ public sealed class EnvironmentRouteTests
             .ToList();
     }
 
+    // A mock of one call has an exact path, so it has no prefix.
+    private static string[] Prefixes(IEnumerable<RouteModel> routes) =>
+        routes.Select(r => RouteConventions.GetPrefix(r.Config)).OfType<string>().Order().ToArray();
+
     [Theory]
     [InlineData("dev")]
     [InlineData("qa")]
@@ -218,8 +222,7 @@ public sealed class EnvironmentRouteTests
         using var factory = Gateway();
         var routes = EnvironmentRoutes(factory, environment);
 
-        var prefixes = routes.Select(r => RouteConventions.GetPrefix(r.Config)).Order().ToArray();
-        Assert.Equal(ProductionPrefixes.Select(p => $"/{environment}{p}").Order().ToArray(), prefixes);
+        Assert.Equal(ProductionPrefixes.Select(p => $"/{environment}{p}").Order().ToArray(), Prefixes(routes));
 
         foreach (var route in routes)
         {
@@ -228,12 +231,19 @@ public sealed class EnvironmentRouteTests
             var isUi = route.Config.Match.Path!.Contains("/app/", StringComparison.Ordinal);
             Assert.Equal(isUi, RouteConventions.IsSet(route.Config, RouteConventions.RedirectBarePath));
 
-            var cluster = route.Cluster!.Model.Config;
-            Assert.Equal(TimeSpan.FromMinutes(4), cluster.HttpRequest?.ActivityTimeout);
+            if (route.Cluster is null)
+            {
+                // The configuration checks allow that only for a route with a mock response.
+                continue;
+            }
 
-            var address = cluster.Destinations!.Values.Single().Address;
-            Assert.StartsWith("https://", address);
-            Assert.Contains($"-{environment}.", address);
+            var cluster = route.Cluster.Model.Config;
+            Assert.Equal(TimeSpan.FromMinutes(4), cluster.HttpRequest?.ActivityTimeout);
+            Assert.All(cluster.Destinations!.Values, destination =>
+            {
+                Assert.StartsWith("https://", destination.Address);
+                Assert.Contains($"-{environment}.", destination.Address);
+            });
         }
     }
 
@@ -252,7 +262,7 @@ public sealed class EnvironmentRouteTests
 
             Assert.Equal(
                 ProductionPrefixes.Order().ToArray(),
-                routes.Select(r => RouteConventions.GetPrefix(r.Config)).Order().ToArray());
+                Prefixes(routes));
             Assert.All(routes, r => Assert.Equal(new[] { $"{environment}-gw.example.test" }, r.Config.Match.Hosts));
         }
     }

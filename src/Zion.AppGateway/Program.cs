@@ -54,6 +54,7 @@ builder.Services.AddSingleton<ApiClients>();
 builder.Services.AddCors();
 builder.Services.AddSingleton<CorsRules>();
 builder.Services.AddSingleton<ICorsPolicyProvider>(sp => sp.GetRequiredService<CorsRules>());
+builder.Services.AddSingleton<MockResponses>();
 
 // Routes and clusters are checked before they are used. A bad change to a route file is refused,
 // and the gateway keeps running with the last good configuration.
@@ -172,6 +173,9 @@ app.UseAuthorization();
 app.UseMiddleware<ApiKeyMiddleware>();
 
 app.UseMiddleware<BarePathRedirectMiddleware>();
+
+// Last before the backends, so tokens, keys, limits and CORS rules work on a mocked route too.
+app.UseMiddleware<MockMiddleware>();
 
 // The last three are what MapReverseProxy() adds by itself. Failover comes first, so it can run them again.
 app.MapReverseProxy(proxy =>

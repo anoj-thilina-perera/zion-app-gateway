@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects and CORS rules, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't cache responses or include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses and CORS rules, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't cache responses or include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
 
 ## How dev and QA are told apart
 
@@ -41,7 +41,7 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running. If the route has [several backends](#several-backends), one that can't be reached is skipped.
-- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
+- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
 - **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
@@ -113,6 +113,7 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 - To forward the full path without stripping the prefix (for example Keycloak under `/auth`), add `"KeepPrefix": "true"`.
 - To require an API key on the route, add `"RequireApiKey": "true"`. See [API keys](#api-keys).
 - To allow a page on another address to call the route from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
+- To give a fixed answer instead of calling a backend, add `"Mock": "<name>"`. See [Mock responses](#mock-responses).
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
 - For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
 - Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
@@ -172,6 +173,39 @@ Redirect rules send the browser to another address, for example after a page or 
 - **`KeepQuery`** `"true"` passes on the query string. Off by default, because it can hold tokens that another site shouldn't see.
 - **When several rules or routes match,** the most exact path wins, as with routes: `/old-docs/api/{**catch-all}` wins over `/old-docs/{**catch-all}`. Two with the same path are refused.
 
+## Mock responses
+
+A mock response is a fixed answer that the gateway sends itself, without calling a backend. Use it to build a UI before its API exists, or to see what the UI does when the API answers with an error. Name it in the route's `Metadata`, and put the answer in a `Mocks` section next to `ReverseProxy`:
+
+```json
+{
+  "ReverseProxy": {
+    "Routes": {
+      "dev-orders-list": {
+        "Match": { "Path": "/orders/api/list", "Methods": [ "GET" ] },
+        "Metadata": { "Environment": "dev", "Mock": "orders-list" }
+      }
+    }
+  },
+  "Mocks": {
+    "orders-list": {
+      "Headers": { "X-Total-Count": "2" },
+      "Body": [ { "id": 1, "paid": true }, { "id": 2, "paid": false } ]
+    },
+    "orders-down": { "Status": "503", "Body": "Down for maintenance" }
+  }
+}
+```
+
+- **One call or a whole API.** The example mocks one call, and the other requests to `/orders/api/` still go to the backend, because the most exact path wins. To mock everything, add `"Mock"` to the route with `{**catch-all}`.
+- **To switch it off,** remove the route of the one call, or only `"Mock"` from the route of the whole API. The entry in `Mocks` can stay.
+- **Status** is 200 by default, or any other from 200 to 299 and 400 to 599.
+- **Body** is JSON or a text. JSON is sent as `application/json`, anything else as `text/plain`. For another type, such as HTML, set `Content-Type` in `Headers`. Outside the route files, for example in `appsettings.json`, write JSON as a text.
+- **Headers** are sent as written, so in path mode a `Location` needs `/dev` or `/qa` in front. Browsers don't keep the answer (`Cache-Control: no-store`), unless you set your own.
+- **The answer is always the same.** It can't return the id from the path or what was sent.
+- **A route with `Mock`** needs no `ClusterId`. Token checks, API keys and CORS rules work on it as on any other, but it has its own `Metadata`: add `RequireToken`, `RequireApiKey` or `Cors` there if you need them.
+- **How to tell it from a real answer:** it has the header `X-Gateway-Mock` with the name of the mock, and `/gateway/status` shows it next to the route.
+
 ## Configuration checks
 
 The gateway checks all routes and clusters before it uses them.
@@ -196,7 +230,8 @@ It refuses:
 - a redirect target host that isn't on [the redirect host list](#redirect-rules), a rule that leads back to itself, a rule with the same path as a route, or a status other than 302, 301, 307 or 308
 - an [API client](#api-keys) without a key, with a key instead of its hash, or with the same key as another client, a limit that isn't a whole number above 0, or a route in `Routes` that doesn't exist or needs no key
 - an origin with a path or a last `/`, `*` together with `Credentials` or other origins, a route that names a rule that doesn't exist, a rule that no route uses, or the YARP setting `CorsPolicy`
-- the same name in both route files with different contents, for routes, clusters, redirect rules, clients and CORS rules, because one would silently replace the other
+- a [mock response](#mock-responses) with another status, with a body for status 204 or 205, or with a header that can't be sent or that the gateway sets itself, and a route that names a mock that doesn't exist
+- the same name in both route files with different contents, for routes, clusters, redirect rules, clients, CORS rules and mocks, because one would silently replace the other
 
 It doesn't check whether a backend answers.
 

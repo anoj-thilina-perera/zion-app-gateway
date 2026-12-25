@@ -20,6 +20,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
     private readonly RedirectEndpoints _redirects;
     private readonly ApiClients _clients;
     private readonly CorsRules _corsRules;
+    private readonly MockResponses _mocks;
     private readonly ILogger _log;
     private readonly InMemoryConfigProvider _provider;
     private readonly IDisposable _subscription;
@@ -34,6 +35,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         RedirectEndpoints redirects,
         ApiClients clients,
         CorsRules corsRules,
+        MockResponses mocks,
         ILoggerFactory loggerFactory)
     {
         _configuration = configuration;
@@ -42,6 +44,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         _redirects = redirects;
         _clients = clients;
         _corsRules = corsRules;
+        _mocks = mocks;
         _log = loggerFactory.CreateLogger("Gateway.Config");
 
         lock (_gate)
@@ -145,14 +148,16 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
             _redirects.Use(_accepted.Redirects);
             _clients.Use(_accepted.Clients);
             _corsRules.Use(_accepted.CorsRules);
+            _mocks.Use(_accepted.Mocks);
             _state = new ConfigState(DateTimeOffset.UtcNow, null);
             _log.LogInformation(
-                "Configuration in use: {Routes} routes, {Clusters} clusters, {Redirects} redirects, {Clients} clients, {CorsRules} CORS rules",
+                "Configuration in use: {Routes} routes, {Clusters} clusters, {Redirects} redirects, {Clients} clients, {CorsRules} CORS rules, {Mocks} mocks",
                 proxyConfigs.Sum(config => config.Routes.Count),
                 proxyConfigs.Sum(config => config.Clusters.Count),
                 _accepted.Redirects.Count,
                 _accepted.Clients.Count,
-                _accepted.CorsRules.Count);
+                _accepted.CorsRules.Count,
+                _accepted.Mocks.Count);
         }
     }
 

@@ -40,6 +40,7 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
 
             var fullKey = key.StartsWith("Gateway:", StringComparison.Ordinal)
                 || key.StartsWith("Clients:", StringComparison.Ordinal)
+                || key.StartsWith("Mocks:", StringComparison.Ordinal)
                     ? key
                     : $"ReverseProxy:{key}";
             if (value is null)
@@ -105,7 +106,7 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Routes:dev-shop-api:Match:Path", "/shop/api/*", "Route 'dev-shop-api': '*' in '/shop/api/*' is not a wildcard here. End the path with '/{**catch-all}'.")]
     [InlineData("Routes:dev-shop-api:Match:Path", "/shop/api/{**rest}", "Route 'dev-shop-api': end the path '/shop/api/{**rest}' with '/{**catch-all}'. With another name the gateway doesn't strip the prefix.")]
     [InlineData("Routes:dev-shop-api:Match:Hosts:0", "https://shop-api-dev.example.com/", "Route 'dev-shop-api': 'https://shop-api-dev.example.com/' is not a host name. Leave out https:// and the path.")]
-    [InlineData("Routes:dev-shop-api:Metadata:Bogus", "true", "Route 'dev-shop-api' has an unknown Metadata key 'Bogus'. Known keys: Environment, Cors, KeepPrefix, RedirectBarePath, RequireToken, RequireApiKey.")]
+    [InlineData("Routes:dev-shop-api:Metadata:Bogus", "true", "Route 'dev-shop-api' has an unknown Metadata key 'Bogus'. Known keys: Environment, Cors, Mock, KeepPrefix, RedirectBarePath, RequireToken, RequireApiKey.")]
     [InlineData("Routes:dev-shop-api:Metadata:RedirectBarePath", "yes", "Route 'dev-shop-api': Metadata 'RedirectBarePath' is 'yes'. Use 'true' or 'false'.")]
     [InlineData("Routes:dev-shop-api:CorsPolicy", "gateway-cors", "Route 'dev-shop-api' has a CorsPolicy, which this gateway doesn't use. Add a rule to the section Cors and its name to Metadata as \"Cors\".")]
     [InlineData("Routes:dev-shop-api:Metadata:Environment", "dev shop", "Route 'dev-shop-api': Metadata 'Environment' is 'dev shop'. Use one word, such as 'dev'.")]
@@ -454,6 +455,38 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
 
         Assert.Equal(
             ["Route 'dev-shop-api': the path 'shop/api/{**catch-all}' must start with '/'."],
+            result.Problems);
+    }
+
+    [Fact]
+    public void Route_with_mock_and_no_cluster_is_fine()
+    {
+        var result = Check(
+            ("Routes:dev-shop-api:ClusterId", null),
+            ("Routes:dev-shop-api:Metadata:Mock", "x"),
+            ("Mocks:x:Body", "ok"));
+
+        Assert.Empty(result.Problems);
+    }
+
+    [Fact]
+    public void Route_without_cluster_or_mock_is_refused()
+    {
+        var result = Check(("Routes:dev-shop-api:ClusterId", null));
+
+        Assert.Equal(["Route 'dev-shop-api' has no ClusterId."], result.Problems);
+    }
+
+    [Fact]
+    public void Route_with_mock_and_unknown_cluster_is_refused()
+    {
+        var result = Check(
+            ("Routes:dev-shop-api:ClusterId", "dev-shop-other"),
+            ("Routes:dev-shop-api:Metadata:Mock", "x"),
+            ("Mocks:x:Body", "ok"));
+
+        Assert.Equal(
+            ["Route 'dev-shop-api' uses cluster 'dev-shop-other', which doesn't exist."],
             result.Problems);
     }
 

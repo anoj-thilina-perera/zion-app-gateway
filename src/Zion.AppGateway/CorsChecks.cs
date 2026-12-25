@@ -7,7 +7,7 @@ namespace Zion.AppGateway;
 public static class CorsChecks
 {
     private static readonly string[] KnownSettings = ["Origins", "Credentials", "ExposedHeaders"];
-    private static readonly Regex HeaderName = new(@"^[A-Za-z0-9!#$%&'*+.^_`|~-]+\z");
+    internal static readonly Regex HeaderName = new(@"^[A-Za-z0-9!#$%&'*+.^_`|~-]+\z");
 
     /// <summary>Problems of one rule as it is written in the file.</summary>
     public static IEnumerable<string> Problems(IConfigurationSection section)

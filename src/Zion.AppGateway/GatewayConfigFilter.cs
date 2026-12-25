@@ -30,6 +30,9 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     /// <summary>Route metadata: the name of a rule in the section "Cors".</summary>
     public const string CorsKey = "Cors";
 
+    /// <summary>Route metadata: the name of an entry in the section "Mocks".</summary>
+    public const string MockKey = "Mock";
+
     /// <summary>Route metadata: "true" means the route needs the API key of a client (section "Clients").</summary>
     public const string RequireApiKey = "RequireApiKey";
 
