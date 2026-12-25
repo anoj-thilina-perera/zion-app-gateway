@@ -10,6 +10,12 @@ public sealed class BarePathRedirectMiddleware(RequestDelegate next, IProxyState
 {
     public Task InvokeAsync(HttpContext context)
     {
+        // A redirect rule for the bare path was written on purpose, so it wins.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<RedirectRule>() is not null)
+        {
+            return next(context);
+        }
+
         var path = context.Request.Path.Value;
         if (!string.IsNullOrEmpty(path) && !path.EndsWith('/'))
         {

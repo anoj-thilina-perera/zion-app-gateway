@@ -234,7 +234,7 @@ public sealed class BackendAllowlist
     private static bool IsZero(byte[] bytes, int start, int count) =>
         bytes.AsSpan(start, count).IndexOfAnyExcept((byte)0) < 0;
 
-    private static string NormalizeHost(string host)
+    internal static string NormalizeHost(string host)
     {
         if (host.Length > 1 && host[0] == '[' && host[^1] == ']')
         {
@@ -247,7 +247,7 @@ public sealed class BackendAllowlist
             : normalized;
     }
 
-    private static bool TryNormalizeHost(string name, out string normalized)
+    internal static bool TryNormalizeHost(string name, out string normalized)
     {
         normalized = "";
         var trimmed = name.EndsWith('.') ? name[..^1] : name;

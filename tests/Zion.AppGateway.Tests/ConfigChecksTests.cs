@@ -56,7 +56,8 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
         var checks = new ConfigChecks(
             _validator,
             [new GatewayConfigFilter(configuration)],
-            BackendAllowlist.From(configuration, new TokenCheckEnvironment("Production")));
+            BackendAllowlist.From(configuration, new TokenCheckEnvironment("Production")),
+            RedirectChecks.From(configuration));
         return checks.Read(configuration, inUse ?? []);
     }
 

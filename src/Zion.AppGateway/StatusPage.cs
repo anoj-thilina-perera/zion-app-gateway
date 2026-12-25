@@ -14,7 +14,7 @@ namespace Zion.AppGateway;
 /// </summary>
 public static class StatusPage
 {
-    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, ConfigState state)
+    public static string Render(IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, ConfigState state, IReadOnlyList<RedirectRule> redirects)
     {
         var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
         var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
@@ -135,6 +135,32 @@ public static class StatusPage
 
         html.Append("""
             </tbody></table>
+            """);
+
+        if (redirects.Count > 0)
+        {
+            html.Append("""
+                <h2>Redirects</h2>
+                <table><thead><tr><th>Redirect</th><th>Path</th><th>Host</th><th>Target</th><th>Status</th></tr></thead><tbody>
+                """);
+
+            foreach (var rule in redirects.OrderBy(r => r.Id, StringComparer.OrdinalIgnoreCase))
+            {
+                html.Append($$"""
+                    <tr><td><code>{{WebUtility.HtmlEncode(rule.Id)}}</code></td>
+                    <td><code>{{WebUtility.HtmlEncode(rule.Path)}}</code></td>
+                    <td>{{WebUtility.HtmlEncode(rule.Host ?? "any")}}</td>
+                    <td><code>{{WebUtility.HtmlEncode(rule.Target)}}</code></td>
+                    <td>{{WebUtility.HtmlEncode(rule.Status.ToString())}}</td></tr>
+                    """);
+            }
+
+            html.Append("""
+                </tbody></table>
+                """);
+        }
+
+        html.Append("""
             <p class="meta">Health comes from real requests, and from health checks if a cluster has them. Unknown means there was no request or check yet. An unhealthy backend gets no requests for a minute, or until its health check succeeds, unless no other backend is healthy.</p>
             </main></body></html>
             """);

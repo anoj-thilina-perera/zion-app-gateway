@@ -41,6 +41,8 @@ builder.Services.AddSingleton(allowlist);
 
 // Routes and clusters are checked before they are used. A bad change to a route file is refused,
 // and the gateway keeps running with the last good configuration.
+builder.Services.AddSingleton(RedirectChecks.From(builder.Configuration));
+builder.Services.AddSingleton<RedirectEndpoints>();
 builder.Services.AddSingleton<ConfigChecks>();
 builder.Services.AddSingleton<CheckedConfigProvider>();
 builder.Services.AddSingleton<IProxyConfigProvider>(sp => sp.GetRequiredService<CheckedConfigProvider>());
@@ -151,9 +153,12 @@ app.MapReverseProxy(proxy =>
     proxy.UsePassiveHealthChecks();
 });
 
+// The most exact path wins, also between a redirect and a route.
+((IEndpointRouteBuilder)app).DataSources.Add(app.Services.GetRequiredService<RedirectEndpoints>());
+
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
-app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider) =>
-    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State), "text/html; charset=utf-8"));
+app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider, RedirectEndpoints redirects) =>
+    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules), "text/html; charset=utf-8"));
 
 app.Run();
 

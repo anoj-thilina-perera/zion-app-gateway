@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, and it can spread requests over several backends. It can check tokens, but that is off by default and set per route. It still doesn't limit requests, cache responses or include a web application firewall, so your backends still have to handle sign-in and access themselves on routes without a token check.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, and it can spread requests over several backends. It can check tokens, but that is off by default and set per route. It still doesn't limit requests, cache responses or include a web application firewall, so your backends still have to handle sign-in and access themselves on routes without a token check.
 
 ## How dev and QA are told apart
 
@@ -41,7 +41,7 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running. If the route has [several backends](#several-backends), one that can't be reached is skipped.
-- **`/gateway/status`** lists every backend with its health, all routes, and which routes require a token. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
+- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, and which routes require a token. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
 - **One log line per request:** method, path, status, duration, and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
@@ -108,6 +108,7 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 }
 ```
 
+- Use a different name in each file, for example `dev-orders-api` and `qa-orders-api`.
 - For a UI route, add `"RedirectBarePath": "true"` to `Metadata`.
 - To forward the full path without stripping the prefix (for example Keycloak under `/auth`), add `"KeepPrefix": "true"`.
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
@@ -143,6 +144,32 @@ A cluster can have several backends, and the gateway spreads the requests over t
   - The gateway sets a cookie named `sticky-<cluster>`, which also works with several gateway instances. Each cluster has its own, so an app's UI and API are balanced separately.
   - When a backend is down, its users move to another one and get a new cookie. What was only in its memory is lost.
 
+## Redirect rules
+
+Redirect rules send the browser to another address, for example after a page or site has moved. They're in the route files, in a `Redirects` section next to `ReverseProxy`, and no backend or token is involved.
+
+```json
+"Redirects": {
+  "dev-old-docs": {
+    "Environment": "dev",
+    "Path": "/old-docs/{**catch-all}",
+    "Target": "https://docs.example.com/{**catch-all}",
+    "Status": "301"
+  },
+  "dev-home": {
+    "Environment": "dev",
+    "Path": "/",
+    "Target": "/shop/app/"
+  }
+}
+```
+
+- **Path** uses the same syntax as routes. With `{**catch-all}` it also matches everything below; without it, only that exact path. The same placeholder in `Target` keeps the rest of the path: `/old-docs/guide` goes to `https://docs.example.com/guide`. Leave it out of `Target` to send everything to one page. In path mode the example answers `/dev/old-docs/...` and `/dev` or `/dev/`, and the second rule goes to `/dev/shop/app/`.
+- **Target** is a path on this gateway (production path; the gateway adds the environment, like for routes) or a full address. A full address needs its host in `Gateway:AllowedRedirectHosts`, such as `["docs.example.com", "*.example.org"]`. It works like the entries of [allowed backends](#allowed-backends) but has no IP ranges. Without the setting, only paths are allowed. A change to the list needs a restart; a change to the rules doesn't.
+- **Status** is 302 by default, or 301, 307 or 308. 301 and 308 are permanent: browsers remember them, so a mistake stays with your users. Try a rule with 302 first. With 301 and 302, browsers turn a POST into a GET; 307 and 308 keep the POST and its body.
+- **`KeepQuery`** `"true"` passes on the query string. Off by default, because it can hold tokens that another site shouldn't see.
+- **When several rules or routes match,** the most exact path wins, as with routes: `/old-docs/api/{**catch-all}` wins over `/old-docs/{**catch-all}`. Two with the same path are refused.
+
 ## Configuration checks
 
 The gateway checks all routes and clusters before it uses them.
@@ -164,6 +191,8 @@ It refuses:
 - settings for [several backends](#several-backends) that wouldn't work: `SessionAffinity` or `HealthCheck` without `Enabled`, a health check path without a leading `/`, two clusters with the same `AffinityKeyName`, or a name that can't be a cookie name
 - a timeout or interval of a day or more, such as `"15"`, which .NET reads as 15 days. Write `"00:00:15"`
 - a `Gateway:Hosts` value that isn't a plain host name
+- a redirect target host that isn't on [the redirect host list](#redirect-rules), a rule that leads back to itself, a rule with the same path as a route, or a status other than 302, 301, 307 or 308
+- the same name in both route files with different contents, for routes, clusters and redirect rules, because one would silently replace the other
 
 It doesn't check whether a backend answers.
 

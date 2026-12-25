@@ -8,7 +8,10 @@ namespace Zion.AppGateway;
 
 /// <summary>A configuration that was read and checked. It may be used only when Problems is empty.</summary>
 public sealed record CheckedConfig(
-    IReadOnlyList<RouteConfig> Routes, IReadOnlyList<ClusterConfig> Clusters, IReadOnlyList<string> Problems);
+    IReadOnlyList<RouteConfig> Routes,
+    IReadOnlyList<ClusterConfig> Clusters,
+    IReadOnlyList<RedirectRule> Redirects,
+    IReadOnlyList<string> Problems);
 
 /// <summary>
 /// Reads the routes and clusters and lists everything that is wrong with them, before the gateway
@@ -16,7 +19,8 @@ public sealed record CheckedConfig(
 /// 404, 500 or 502. It also ignores misspelt names, and "RequiresToken" instead of "RequireToken"
 /// would leave a route open, so unknown names are refused here.
 /// </summary>
-public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyConfigFilter> filters, BackendAllowlist allowlist)
+public sealed class ConfigChecks(
+    IConfigValidator validator, IEnumerable<IProxyConfigFilter> filters, BackendAllowlist allowlist, RedirectChecks redirectChecks)
 {
     private static readonly string[] Flags =
         [RouteConventions.KeepPrefix, RouteConventions.RedirectBarePath, GatewayConfigFilter.RequireTokenKey];
@@ -39,7 +43,7 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
         }
         catch (Exception ex)
         {
-            return new CheckedConfig([], [], WrongValues(section, ex));
+            return new CheckedConfig([], [], [], WrongValues(section, ex));
         }
 
         // The filters add the environment or the host name, so YARP's checks and the ones for
@@ -73,10 +77,31 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
             }
         }
 
-        problems.AddRange(SamePathProblems(routes));
+        var redirects = new List<RedirectRule>();
+        foreach (var child in configuration.GetSection("Redirects").GetChildren())
+        {
+            if (Passes(redirectChecks.Problems(child), problems)
+                && Filtered(RedirectRule.RouteFor(child), (filter, item) => filter.ConfigureRouteAsync(item, null, default), problems) is { } filtered)
+            {
+                redirects.Add(RedirectRule.From(child, filtered));
+                problems.AddRange(YarpProblems("Redirect", child.Key, validator.ValidateRouteAsync(filtered)));
+                if (IsReserved(filtered.Match.Path))
+                {
+                    problems.Add($"Redirect '{child.Key}': '{filtered.Match.Path}' belongs to the gateway itself. Use another path.");
+                }
+            }
+        }
+
+        problems.AddRange(SamePathProblems(routes, redirects));
         problems.AddRange(AffinityKeyProblems(clusters.Values));
         problems.AddRange(LostEnvironments(config.Routes, inUse));
-        return new CheckedConfig(config.Routes, config.Clusters, problems.Distinct().ToList());
+        if (problems.Count == 0)
+        {
+            // A redirect can be followed only when every path is valid.
+            problems.AddRange(RedirectChecks.LoopProblems(routes, redirects));
+        }
+
+        return new CheckedConfig(config.Routes, config.Clusters, redirects, problems.Distinct().ToList());
     }
 
     /// <summary>YARP's reader is internal, so a small throwaway container gives access to it.</summary>
@@ -406,21 +431,54 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
         path?.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToLowerInvariant() is "healthz" or "gateway";
 
     // Two routes for the same requests start fine, and then every one of those requests gets a 500.
-    private static IEnumerable<string> SamePathProblems(IEnumerable<RouteConfig> routes)
+    private static IEnumerable<string> SamePathProblems(IReadOnlyList<RouteConfig> routes, IReadOnlyList<RedirectRule> redirects)
     {
-        foreach (var group in routes.GroupBy(route => PathKey(PathOf(route))).Select(group => group.ToList()))
+        var items = routes
+            .Select(route => (Id: route.RouteId, Route: route, IsRedirect: false))
+            .Concat(redirects.Select(redirect => (Id: redirect.Id, Route: RedirectRoute(redirect), IsRedirect: true)))
+            .ToList();
+        foreach (var group in items.GroupBy(item => PathKey(PathOf(item.Route))).Select(group => group.ToList()))
         {
             for (var i = 0; i < group.Count; i++)
             {
                 for (var j = i + 1; j < group.Count; j++)
                 {
-                    if (MatchSameRequests(group[i], group[j]))
+                    if (MatchSameRequests(group[i].Route, group[j].Route))
                     {
-                        yield return $"Routes '{group[i].RouteId}' and '{group[j].RouteId}' both match {PathOf(group[i])}. Change the path, host, method or order of one of them.";
+                        yield return SamePathMessage(group[i], group[j]);
                     }
                 }
             }
         }
+    }
+
+    private static RouteConfig RedirectRoute(RedirectRule redirect) => new()
+    {
+        RouteId = redirect.Id,
+        Match = new RouteMatch
+        {
+            Path = redirect.Path,
+            Hosts = redirect.Host is null ? null : [redirect.Host],
+        },
+    };
+
+    private static string SamePathMessage(
+        (string Id, RouteConfig Route, bool IsRedirect) a, (string Id, RouteConfig Route, bool IsRedirect) b)
+    {
+        var path = PathOf(a.Route);
+        if (!a.IsRedirect && !b.IsRedirect)
+        {
+            return $"Routes '{a.Id}' and '{b.Id}' both match {path}. Change the path, host, method or order of one of them.";
+        }
+
+        if (a.IsRedirect && b.IsRedirect)
+        {
+            return $"Redirects '{a.Id}' and '{b.Id}' both match {path}. Change the path of one of them.";
+        }
+
+        var redirect = a.IsRedirect ? a : b;
+        var route = a.IsRedirect ? b : a;
+        return $"Redirect '{redirect.Id}' and route '{route.Id}' both match {path}. Change the path of one of them.";
     }
 
     private static IEnumerable<string> AffinityKeyProblems(IEnumerable<ClusterConfig> clusters)

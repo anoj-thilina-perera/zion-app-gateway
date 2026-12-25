@@ -11,6 +11,13 @@ public static class RouteFiles
 {
     public static readonly string[] Names = ["routes.dev.json", "routes.qa.json"];
 
+    private static readonly (string Section, string What)[] MergedSections =
+    [
+        ("ReverseProxy:Routes", "Route"),
+        ("ReverseProxy:Clusters", "Cluster"),
+        ("Redirects", "Redirect"),
+    ];
+
     public static IConfigurationBuilder AddRouteFiles(this IConfigurationBuilder builder)
     {
         foreach (var name in Names)
@@ -33,51 +40,104 @@ public static class RouteFiles
     public static IReadOnlyList<string> Problems(IFileProvider files)
     {
         var problems = new List<string>();
+        var loaded = new List<(string Name, IConfiguration Config)>();
         foreach (var name in Names)
         {
-            var file = files.GetFileInfo(name);
-            if (!file.Exists)
+            var config = Read(files, name, problems);
+            if (config is not null)
             {
-                problems.Add($"{name} is missing.");
-                continue;
+                loaded.Add((name, config));
             }
+        }
 
-            try
+        for (var i = 0; i < loaded.Count; i++)
+        {
+            for (var j = i + 1; j < loaded.Count; j++)
             {
-                using var stream = file.CreateReadStream();
-                _ = new ConfigurationBuilder().AddJsonStream(stream).Build();
-            }
-            catch (FileNotFoundException)
-            {
-                problems.Add($"{name} is missing.");
-            }
-            catch (Exception ex)
-            {
-                var json = FindJsonException(ex);
-                if (json is not null)
-                {
-                    var message = json.Message;
-                    var lineNumber = message.IndexOf(" LineNumber:", StringComparison.Ordinal);
-                    var path = message.IndexOf(" Path:", StringComparison.Ordinal);
-                    var cut = lineNumber < 0 ? path
-                        : path < 0 ? lineNumber
-                        : Math.Min(lineNumber, path);
-                    if (cut >= 0)
-                    {
-                        message = message[..cut];
-                    }
-
-                    problems.Add($"{name} is not valid JSON, line {(json.LineNumber ?? 0) + 1}: {message}");
-                }
-                else
-                {
-                    problems.Add($"{name} can't be used: {ex.Message}");
-                }
+                MergeProblems(loaded[i], loaded[j], problems);
             }
         }
 
         return problems;
     }
+
+    private static IConfiguration? Read(IFileProvider files, string name, List<string> problems)
+    {
+        var file = files.GetFileInfo(name);
+        if (!file.Exists)
+        {
+            problems.Add($"{name} is missing.");
+            return null;
+        }
+
+        try
+        {
+            using var stream = file.CreateReadStream();
+            return new ConfigurationBuilder().AddJsonStream(stream).Build();
+        }
+        catch (FileNotFoundException)
+        {
+            problems.Add($"{name} is missing.");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            var json = FindJsonException(ex);
+            if (json is not null)
+            {
+                var message = json.Message;
+                var lineNumber = message.IndexOf(" LineNumber:", StringComparison.Ordinal);
+                var path = message.IndexOf(" Path:", StringComparison.Ordinal);
+                var cut = lineNumber < 0 ? path
+                    : path < 0 ? lineNumber
+                    : Math.Min(lineNumber, path);
+                if (cut >= 0)
+                {
+                    message = message[..cut];
+                }
+
+                problems.Add($"{name} is not valid JSON, line {(json.LineNumber ?? 0) + 1}: {message}");
+            }
+            else
+            {
+                problems.Add($"{name} can't be used: {ex.Message}");
+            }
+
+            return null;
+        }
+    }
+
+    private static void MergeProblems(
+        (string Name, IConfiguration Config) first, (string Name, IConfiguration Config) second, List<string> problems)
+    {
+        foreach (var (section, what) in MergedSections)
+        {
+            var secondChildren = second.Config.GetSection(section).GetChildren().ToList();
+            foreach (var firstChild in first.Config.GetSection(section).GetChildren())
+            {
+                var secondChild = secondChildren.FirstOrDefault(
+                    child => child.Key.Equals(firstChild.Key, StringComparison.OrdinalIgnoreCase));
+                if (secondChild is not null && !SameContents(firstChild, secondChild))
+                {
+                    problems.Add(
+                        $"{what} '{firstChild.Key}' is in {first.Name} and in {second.Name}, so one would replace the other. Give each its own name.");
+                }
+            }
+        }
+    }
+
+    private static bool SameContents(IConfigurationSection first, IConfigurationSection second)
+    {
+        var left = Values(first);
+        var right = Values(second);
+        return left.Count == right.Count
+            && left.All(pair => right.TryGetValue(pair.Key, out var value) && value == pair.Value);
+    }
+
+    private static Dictionary<string, string?> Values(IConfigurationSection section) =>
+        section.AsEnumerable(makePathsRelative: true)
+            .Where(pair => pair.Key.Length > 0)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
     private static JsonException? FindJsonException(Exception exception)
     {
