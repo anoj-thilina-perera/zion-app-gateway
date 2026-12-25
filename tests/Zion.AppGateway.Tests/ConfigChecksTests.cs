@@ -106,7 +106,7 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Routes:dev-shop-api:Match:Path", "/shop/api/*", "Route 'dev-shop-api': '*' in '/shop/api/*' is not a wildcard here. End the path with '/{**catch-all}'.")]
     [InlineData("Routes:dev-shop-api:Match:Path", "/shop/api/{**rest}", "Route 'dev-shop-api': end the path '/shop/api/{**rest}' with '/{**catch-all}'. With another name the gateway doesn't strip the prefix.")]
     [InlineData("Routes:dev-shop-api:Match:Hosts:0", "https://shop-api-dev.example.com/", "Route 'dev-shop-api': 'https://shop-api-dev.example.com/' is not a host name. Leave out https:// and the path.")]
-    [InlineData("Routes:dev-shop-api:Metadata:Bogus", "true", "Route 'dev-shop-api' has an unknown Metadata key 'Bogus'. Known keys: Environment, Cors, Mock, KeepPrefix, RedirectBarePath, RequireToken, RequireApiKey.")]
+    [InlineData("Routes:dev-shop-api:Metadata:Bogus", "true", "Route 'dev-shop-api' has an unknown Metadata key 'Bogus'. Known keys: Environment, Cors, Mock, CacheSeconds, KeepPrefix, RedirectBarePath, RequireToken, RequireApiKey, CacheIgnoreCookies.")]
     [InlineData("Routes:dev-shop-api:Metadata:RedirectBarePath", "yes", "Route 'dev-shop-api': Metadata 'RedirectBarePath' is 'yes'. Use 'true' or 'false'.")]
     [InlineData("Routes:dev-shop-api:CorsPolicy", "gateway-cors", "Route 'dev-shop-api' has a CorsPolicy, which this gateway doesn't use. Add a rule to the section Cors and its name to Metadata as \"Cors\".")]
     [InlineData("Routes:dev-shop-api:Metadata:Environment", "dev shop", "Route 'dev-shop-api': Metadata 'Environment' is 'dev shop'. Use one word, such as 'dev'.")]

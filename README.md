@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses and CORS rules, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't cache responses or include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses, response caching and CORS rules, and it can spread requests over several backends. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
 
 ## How dev and QA are told apart
 
@@ -41,8 +41,8 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running. If the route has [several backends](#several-backends), one that can't be reached is skipped.
-- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
-- **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
+- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, which routes cache their answers and for how long, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
+- **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), `[cache]` if the answer came from the [cache](#response-caching), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
 - **WebSockets** work (turned on by the deploy script).
@@ -114,6 +114,7 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 - To require an API key on the route, add `"RequireApiKey": "true"`. See [API keys](#api-keys).
 - To allow a page on another address to call the route from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
 - To give a fixed answer instead of calling a backend, add `"Mock": "<name>"`. See [Mock responses](#mock-responses).
+- To keep a backend's answers in memory for a while, add `"CacheSeconds": "60"` to `Metadata`. See [Response caching](#response-caching).
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
 - For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
 - Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
@@ -206,6 +207,29 @@ A mock response is a fixed answer that the gateway sends itself, without calling
 - **A route with `Mock`** needs no `ClusterId`. Token checks, API keys and CORS rules work on it as on any other, but it has its own `Metadata`: add `RequireToken`, `RequireApiKey` or `Cors` there if you need them.
 - **How to tell it from a real answer:** it has the header `X-Gateway-Mock` with the name of the mock, and `/gateway/status` shows it next to the route.
 
+## Response caching
+
+The gateway can keep an answer in memory for a while and give it to later requests for the same address, without calling the backend. It is off by default. Use it for lists and lookup data that many users ask for and that may be a little old:
+
+```json
+"dev-orders-list": {
+  "ClusterId": "dev-orders-api",
+  "Match": { "Path": "/orders/api/list", "Methods": [ "GET" ] },
+  "Metadata": { "Environment": "dev", "CacheSeconds": "60" }
+}
+```
+
+- **Check first that the answer is the same for everybody.** The gateway leaves out requests with `Authorization`, `X-Api-Key` or a cookie. It can't see when a backend finds the user in another way, such as an own header or the IP address. Such a backend must send `Cache-Control: private` or `no-store`.
+- **What is kept:** whole answers with status 200 to a GET, at most 10 MB each and 100 MB together. When the memory is full, new answers are kept only once old copies are gone.
+- **How long:** `CacheSeconds` is a whole number from 1 to 86400 (a day). A shorter `max-age` or `s-maxage` from the backend wins.
+- **Own copies:** requests share a copy only if the scheme, host, path, query, `Accept`, `Accept-Encoding`, `Accept-Language` and `Origin` are the same. Upper and lower case count.
+- **What is never kept:** answers with `Set-Cookie`, with `Cache-Control: no-store`, `no-cache`, `private` or `max-age=0`, or with a `Vary` that names any other header, and event streams. Requests with `Range`, `Upgrade` or a body also go straight to the backend.
+- **Cookies:** in path mode dev and QA share one address, so a browser may send the cookies of another app, and then the cache isn't used. If the answers don't depend on who is signed in, add `"CacheIgnoreCookies": "true"`.
+- **How to see it:** a copy has an `Age` header with its age in seconds, and its log line ends with `[cache]`.
+- **When it is emptied:** at a restart, and with every change of the route files that is used. You can't clear it by hand.
+- **One call only:** add a route with its exact path, as in the example. The rest of the API stays as it is.
+- **Limits:** it can't be used together with `RequireToken` or `RequireApiKey`. Each gateway instance has its own copies. When a copy gets too old, several requests can reach the backend at the same moment. A copy also hides that a backend is down until it is too old.
+
 ## Configuration checks
 
 The gateway checks all routes and clusters before it uses them.
@@ -231,6 +255,7 @@ It refuses:
 - an [API client](#api-keys) without a key, with a key instead of its hash, or with the same key as another client, a limit that isn't a whole number above 0, or a route in `Routes` that doesn't exist or needs no key
 - an origin with a path or a last `/`, `*` together with `Credentials` or other origins, a route that names a rule that doesn't exist, a rule that no route uses, or the YARP setting `CorsPolicy`
 - a [mock response](#mock-responses) with another status, with a body for status 204 or 205, or with a header that can't be sent or that the gateway sets itself, and a route that names a mock that doesn't exist
+- a `CacheSeconds` that isn't a whole number from 1 to 86400, or a route with `CacheSeconds` and `RequireToken` or `RequireApiKey`
 - the same name in both route files with different contents, for routes, clusters, redirect rules, clients, CORS rules and mocks, because one would silently replace the other
 
 It doesn't check whether a backend answers.

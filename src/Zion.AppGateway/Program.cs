@@ -56,6 +56,16 @@ builder.Services.AddSingleton<CorsRules>();
 builder.Services.AddSingleton<ICorsPolicyProvider>(sp => sp.GetRequiredService<CorsRules>());
 builder.Services.AddSingleton<MockResponses>();
 
+// Copies live in the memory of this instance, at most 100 MB together (ASP.NET Core's default).
+builder.Services.AddOutputCache(o =>
+{
+    o.AddBasePolicy(policy => policy.AddPolicy<CachePolicy>(), excludeDefaultPolicy: true);
+    o.MaximumBodySize = 10 * 1024 * 1024;
+
+    // A backend may treat /a and /A as two addresses.
+    o.UseCaseSensitivePaths = true;
+});
+
 // Routes and clusters are checked before they are used. A bad change to a route file is refused,
 // and the gateway keeps running with the last good configuration.
 builder.Services.AddSingleton(RedirectChecks.From(builder.Configuration));
@@ -147,12 +157,13 @@ app.Use(async (context, next) =>
         requestLog.Log(
             level,
             exception,
-            "{Method} {Path} -> {Status} in {Elapsed} ms{Client}{Error}",
+            "{Method} {Path} -> {Status} in {Elapsed} ms{Client}{Cache}{Error}",
             context.Request.Method,
             context.Request.Path,
             context.Response.StatusCode,
             Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds),
             client,
+            context.Items.ContainsKey(CachePolicy.HitItem) ? " [cache]" : "",
             detail);
     }
 });
@@ -174,8 +185,11 @@ app.UseMiddleware<ApiKeyMiddleware>();
 
 app.UseMiddleware<BarePathRedirectMiddleware>();
 
-// Last before the backends, so tokens, keys, limits and CORS rules work on a mocked route too.
+// After all checks, so tokens, keys, limits and CORS rules work on a mocked route too.
 app.UseMiddleware<MockMiddleware>();
+
+// Only routes with Metadata "CacheSeconds" use it (see CachePolicy).
+app.UseOutputCache();
 
 // The last three are what MapReverseProxy() adds by itself. Failover comes first, so it can run them again.
 app.MapReverseProxy(proxy =>

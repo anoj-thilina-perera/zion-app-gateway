@@ -33,6 +33,12 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     /// <summary>Route metadata: the name of an entry in the section "Mocks".</summary>
     public const string MockKey = "Mock";
 
+    /// <summary>Route metadata: how many seconds an answer may be kept and given to other requests.</summary>
+    public const string CacheSecondsKey = "CacheSeconds";
+
+    /// <summary>Route metadata: "true" also uses the cache for requests with cookies.</summary>
+    public const string CacheIgnoreCookiesKey = "CacheIgnoreCookies";
+
     /// <summary>Route metadata: "true" means the route needs the API key of a client (section "Clients").</summary>
     public const string RequireApiKey = "RequireApiKey";
 

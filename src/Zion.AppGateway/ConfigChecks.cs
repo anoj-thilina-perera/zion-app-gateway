@@ -32,6 +32,7 @@ public sealed class ConfigChecks(
     [
         RouteConventions.KeepPrefix, RouteConventions.RedirectBarePath,
         GatewayConfigFilter.RequireTokenKey, GatewayConfigFilter.RequireApiKey,
+        GatewayConfigFilter.CacheIgnoreCookiesKey,
     ];
 
     private static readonly string[] ClusterMetadataKeys =
@@ -417,9 +418,13 @@ public sealed class ConfigChecks(
             {
                 // CorsChecks and MockChecks look for the entry with this name.
             }
+            else if (key.Equals(GatewayConfigFilter.CacheSecondsKey, StringComparison.OrdinalIgnoreCase))
+            {
+                // CacheChecks looks at the value.
+            }
             else if (!Flags.Contains(key, StringComparer.OrdinalIgnoreCase))
             {
-                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, {string.Join(", ", Flags)}.";
+                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, CacheSeconds, {string.Join(", ", Flags)}.";
             }
             else if (!bool.TryParse(value, out _))
             {
@@ -435,6 +440,11 @@ public sealed class ConfigChecks(
         if (!string.IsNullOrEmpty(route.AuthorizationPolicy) && RouteConventions.IsSet(route, GatewayConfigFilter.RequireTokenKey))
         {
             yield return $"{what} has both RequireToken and AuthorizationPolicy, so RequireToken would be ignored. Use one of them.";
+        }
+
+        foreach (var problem in CacheChecks.Problems(route))
+        {
+            yield return problem;
         }
     }
 

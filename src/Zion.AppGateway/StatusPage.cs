@@ -14,6 +14,7 @@ namespace Zion.AppGateway;
 /// It also shows the API key requirement and CORS rule per route and, in Development, the clients and their numbers.
 /// It also shows a route's mock response in place of its cluster.
 /// It also shows when the configuration in use was loaded and whether the last change was refused.
+/// It also shows the cache time per route.
 /// </summary>
 public static class StatusPage
 {
@@ -112,7 +113,7 @@ public static class StatusPage
             </tbody></table>
 
             <h2>Routes</h2>
-            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th><th>API key</th><th>CORS</th></tr></thead><tbody>
+            <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th><th>API key</th><th>CORS</th><th>Cache</th></tr></thead><tbody>
             """);
 
         foreach (var route in routes)
@@ -140,12 +141,15 @@ public static class StatusPage
             var clusterCell = string.IsNullOrWhiteSpace(mockName)
                 ? $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td>"
                 : $"<td class=\"unknown\">mock <code>{WebUtility.HtmlEncode(mockName)}</code></td>";
+            var cache = string.IsNullOrWhiteSpace(mockName) && CachePolicy.SecondsOf(route.Config) is { } cacheSeconds
+                ? $"<td>{cacheSeconds} s</td>"
+                : """<td class="unknown">none</td>""";
             html.Append($$"""
                 <tr><td><code>{{WebUtility.HtmlEncode(route.Config.RouteId)}}</code></td>
                 <td><code>{{WebUtility.HtmlEncode(path)}}</code></td>
                 <td>{{WebUtility.HtmlEncode(hosts)}}</td>
                 {{clusterCell}}
-                {{token}}{{apiKey}}{{cors}}</tr>
+                {{token}}{{apiKey}}{{cors}}{{cache}}</tr>
                 """);
         }
 

@@ -86,6 +86,15 @@ public sealed class PrefixTransformProvider : ITransformProvider
             });
         }
 
+        if (CachePolicy.SecondsOf(context.Route) is not null)
+        {
+            context.AddResponseTransform(tc =>
+            {
+                CachePolicy.OnBackendHeaders(tc.HttpContext);
+                return ValueTask.CompletedTask;
+            });
+        }
+
         var prefix = RouteConventions.GetPrefix(context.Route);
         if (prefix is null || RouteConventions.IsSet(context.Route, RouteConventions.KeepPrefix))
         {
