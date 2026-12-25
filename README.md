@@ -14,7 +14,7 @@ The goal is a free alternative to Azure Application Gateway, API Management and 
 **Limits of path mode:**
 
 - **Base href:** each UI's base href includes the environment: `/dev/shop/app/` in dev, `/qa/shop/app/` in QA and `/shop/app/` in production. If your pipeline promotes one build to every environment, it has to rewrite `<base href>` in `index.html` at deploy time.
-- **Shared origin:** dev and QA are on the same origin, so **cookies and localStorage are shared between them** in the same browser. A token or setting saved by dev can be picked up by QA. Use a separate browser profile for each environment.
+- **Shared origin:** dev and QA are on the same origin, so in the same browser they share **localStorage**, cookies that JavaScript sets on `/`, and cookies whose name starts with `__Host-`. Other cookies set by the backends are kept apart (see [How it behaves](#how-it-behaves)). Use a separate browser profile for each environment.
 
 Host mode removes both limits. To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The route files don't change.
 
@@ -38,9 +38,11 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
 - **Host header** is the backend's own host name, as App Service requires.
 - **Headers to the backend:** `X-Forwarded-For` (client IP), `X-Forwarded-Proto` (`https`), `X-Forwarded-Host` (gateway host), `X-Forwarded-Prefix` (for example `/dev/shop/api`) and, when token checks are on, `X-User-Id` from the token.
 - **The client cannot pick its own user id.** `X-User-Id` is always dropped from the incoming request. With token checks on it is set from the validated token's `sub`; with them off it stays empty, so a backend must not trust a user id it receives.
-- **Redirects and cookies are rewritten.** A backend `Location: /login` becomes `/dev/shop/api/login`, a redirect to the backend's own host becomes a relative path, and `Set-Cookie` paths move under the prefix (`Path=/dev/shop/api/`). Without that a redirect 404s and dev and QA overwrite each other's cookies on the shared origin.
-- **Failures are readable.** A backend that is down gives a 502 (504 if it timed out) with a short HTML page instead of an empty body; `/healthz` still answers OK so App Service keeps polling it. `/gateway/status` lists every cluster, its backend addresses and passive health, plus the route table.
-- **One log line per request** (method, path, status, duration, proxy error).
+- **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
+- **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
+- **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running.
+- **`/gateway/status`** lists every backend with its health, and all routes. It needs no login, so it shows backend addresses only in Development. The same goes for the error text on the error page. Health comes from real requests, not probes, so idle dev and QA apps stay asleep. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed. It then gets no requests for a minute, unless the route has no other healthy backend.
+- **One log line per request:** method, path, status, duration, and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
 - **WebSockets** work (turned on by the deploy script).
@@ -68,6 +70,7 @@ The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/
    ```
 
 4. **Identity provider:** add the gateway URLs to the allowed redirect URIs.
+5. **Cookies:** leave out the `Domain` attribute. The browser is on the gateway's address, so it refuses a cookie that names the backend's host.
 
 ## Run it locally
 

@@ -3,10 +3,10 @@ namespace Zion.AppGateway;
 /// <summary>
 /// Makes a backend's own links and cookies work behind a gateway prefix.
 /// <list type="bullet">
-/// <item>Location: "/login" becomes "/dev/shop/app/login". A redirect to the backend's own host
+/// <item>Location: "/login" becomes "/dev/shop/api/login". A redirect to a backend's own host
 /// becomes a relative path, so the client stays on the gateway.</item>
-/// <item>Set-Cookie Path: "/" (or "/app") becomes "/dev/shop/app/", so dev and QA cookies no
-/// longer overwrite each other on the shared origin.</item>
+/// <item>Set-Cookie Path: "/" becomes the app path, so the app's UI and API share the cookie
+/// and dev and QA no longer overwrite each other on the shared origin.</item>
 /// </list>
 /// Applied to every route that has a stripped prefix; KeepPrefix routes (for example Keycloak)
 /// already own their path and are left alone.
@@ -14,87 +14,160 @@ namespace Zion.AppGateway;
 public sealed class ResponseRewriter
 {
     private readonly string _prefix;
-    private readonly string _backendAuthority;
+    private readonly string _appPath;
+    private readonly HashSet<string> _backendAuthorities;
 
-    public ResponseRewriter(string prefix, string? backendAddress)
+    public ResponseRewriter(string prefix, string appPath, IEnumerable<string> backendAddresses)
     {
         _prefix = prefix.TrimEnd('/');
-        _backendAuthority = Uri.TryCreate(backendAddress, UriKind.Absolute, out var uri)
-            ? uri.Authority
-            : "";
+        _appPath = appPath.Length > 1 ? appPath.TrimEnd('/') : appPath;
+        _backendAuthorities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var address in backendAddresses)
+        {
+            if (Uri.TryCreate(address, UriKind.Absolute, out var uri)
+                && !string.IsNullOrEmpty(uri.Authority))
+            {
+                _backendAuthorities.Add(uri.Authority);
+            }
+        }
     }
 
     /// <summary>Null means "leave the header as it is".</summary>
-    public string? RewriteLocation(string? value)
+    public string? RewriteLocation(string? value, HostString gatewayHost, Func<string, bool> isGatewayRoute)
     {
         if (string.IsNullOrEmpty(value) || value.StartsWith("//", StringComparison.Ordinal))
         {
             return null;
         }
 
-        // Absolute URL: only touch it when it points at this route's own backend.
-        // Note Uri.TryCreate treats "/login" as an absolute file URI on Linux, so match the
-        // scheme by hand rather than relying on UriKind.Absolute.
-        if (value.Contains("://", StringComparison.Ordinal))
+        // A path may contain "://" in its query; only a real absolute http(s) URL is parsed as one.
+        if (value.StartsWith('/'))
         {
-            if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
-                || string.IsNullOrEmpty(_backendAuthority)
-                || !string.Equals(uri.Authority, _backendAuthority, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            value = uri.PathAndQuery;
+            return IsUnder(value, _appPath) ? null : _prefix + value;
         }
 
-        if (!value.StartsWith('/'))
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             return null;
         }
 
-        if (string.Equals(value, _prefix, StringComparison.OrdinalIgnoreCase)
-            || value.StartsWith(_prefix + "/", StringComparison.OrdinalIgnoreCase))
+        var path = uri.PathAndQuery + uri.Fragment;
+        if (_backendAuthorities.Contains(uri.Authority))
         {
-            return null;
+            // The backend host must never reach the browser.
+            return IsUnder(path, _appPath) ? path : _prefix + path;
         }
 
-        return _prefix + value;
+        if (IsGatewayHost(uri, gatewayHost))
+        {
+            return IsUnder(path, _appPath) || isGatewayRoute(uri.AbsolutePath) ? null : _prefix + path;
+        }
+
+        return null;
     }
 
-    /// <summary>Forces the cookie path under the gateway prefix, keeping every other attribute.</summary>
+    /// <summary>Moves the cookie path under the gateway prefix, keeping every other attribute.</summary>
     public string RewriteCookie(string cookie)
     {
         var parts = cookie.Split(';');
-        var nameValue = parts[0].Trim();
-        string? path = null;
-        var rest = new List<string>();
+        var nameValue = parts[0];
+        if (nameValue.TrimStart().StartsWith("__Host-", StringComparison.OrdinalIgnoreCase))
+        {
+            return cookie;
+        }
 
+        var lastPathIndex = -1;
+        string? path = null;
         for (var i = 1; i < parts.Length; i++)
         {
-            var part = parts[i].Trim();
-            if (part.Length == 0)
+            if (TryGetPath(parts[i], out var value))
             {
-                continue;
+                lastPathIndex = i;
+                path = value;
             }
-
-            if (part.StartsWith("Path=", StringComparison.OrdinalIgnoreCase))
-            {
-                path = part[5..].Trim();
-                continue;
-            }
-
-            rest.Add(part);
         }
 
-        var cookiePath = _prefix + "/";
-        if (!string.IsNullOrEmpty(path) && !string.Equals(path, "/", StringComparison.Ordinal))
+        if (lastPathIndex < 0 || string.IsNullOrEmpty(path) || !path.StartsWith('/'))
         {
-            // A backend path such as "/app" or "/api" is kept under the prefix.
-            cookiePath = _prefix + (path.StartsWith('/') ? path : "/" + path);
+            return cookie;
         }
 
-        var rebuild = new List<string> { nameValue, $"Path={cookiePath}" };
-        rebuild.AddRange(rest);
-        return string.Join("; ", rebuild);
+        string newPath;
+        if (path == "/")
+        {
+            newPath = _appPath;
+        }
+        else if (IsUnder(path, _appPath))
+        {
+            return cookie;
+        }
+        else
+        {
+            newPath = _prefix + path;
+        }
+
+        var rebuilt = new List<string> { nameValue };
+        for (var i = 1; i < parts.Length; i++)
+        {
+            if (i == lastPathIndex)
+            {
+                rebuilt.Add("Path=" + newPath);
+            }
+            else if (!TryGetPath(parts[i], out _))
+            {
+                var part = parts[i].Trim();
+                if (part.Length > 0)
+                {
+                    rebuilt.Add(part);
+                }
+            }
+        }
+
+        return string.Join("; ", rebuilt);
+    }
+
+    private static bool TryGetPath(string part, out string value)
+    {
+        var trimmed = part.Trim();
+        var equals = trimmed.IndexOf('=');
+        var name = equals < 0 ? trimmed : trimmed[..equals].Trim();
+        if (!name.Equals("Path", StringComparison.OrdinalIgnoreCase))
+        {
+            value = "";
+            return false;
+        }
+
+        value = equals < 0 ? "" : trimmed[(equals + 1)..].Trim();
+        return true;
+    }
+
+    private static bool IsGatewayHost(Uri uri, HostString gatewayHost)
+    {
+        if (!string.Equals(uri.Host, gatewayHost.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return NormalizePort(uri.Port) == NormalizePort(gatewayHost.Port);
+    }
+
+    private static int NormalizePort(int? port) =>
+        port is null or 80 or 443 ? 0 : port.Value;
+
+    internal static bool IsUnder(string value, string basePath)
+    {
+        if (value.Equals(basePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (value.Length <= basePath.Length
+            || !value.StartsWith(basePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return value[basePath.Length] is '/' or '?' or '#';
     }
 }

@@ -28,6 +28,38 @@ public static class RouteConventions
         return prefix.Length > 0 ? prefix : null;
     }
 
+    /// <summary>
+    /// The path shared by an app's UI and API: the prefix without its last segment, unless only
+    /// the environment segment would remain. The environment counts only when it is in the prefix.
+    /// </summary>
+    public static string GetAppPath(RouteConfig route, string prefix)
+    {
+        var trimmed = prefix.TrimEnd('/');
+        if (trimmed.Length == 0)
+        {
+            return prefix;
+        }
+
+        var segments = trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length <= 1)
+        {
+            return prefix;
+        }
+
+        var environment = route.Metadata?.GetValueOrDefault(GatewayConfigFilter.EnvironmentKey);
+        var hasEnvironment = !string.IsNullOrEmpty(environment)
+            && trimmed.StartsWith("/" + environment + "/", StringComparison.OrdinalIgnoreCase);
+
+        var keep = segments.Length - 1;
+        var required = hasEnvironment ? 1 : 0;
+        if (keep <= required)
+        {
+            return prefix;
+        }
+
+        return "/" + string.Join("/", segments.Take(keep));
+    }
+
     public static bool IsSet(RouteConfig route, string key) =>
         route.Metadata is not null
         && route.Metadata.TryGetValue(key, out var value)

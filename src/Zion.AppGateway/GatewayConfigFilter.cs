@@ -14,6 +14,7 @@ namespace Zion.AppGateway;
 /// e.g. https://{dev host}/shop/app/.</item>
 /// </list>
 /// It also gives every cluster Gateway:BackendTimeout unless the cluster sets its own,
+/// turns on passive health checks for every cluster that doesn't set its own,
 /// and maps Metadata "RequireToken": "true" to the gateway-token authorization policy.
 /// </summary>
 public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyConfigFilter
@@ -25,6 +26,8 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
 
     public ValueTask<ClusterConfig> ConfigureClusterAsync(ClusterConfig cluster, CancellationToken cancel)
     {
+        cluster = EnsurePassiveHealthCheck(cluster);
+
         var timeout = configuration.GetValue<TimeSpan?>("Gateway:BackendTimeout");
         if (timeout is null || cluster.HttpRequest?.ActivityTimeout is not null)
         {
@@ -33,6 +36,21 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
 
         var request = (cluster.HttpRequest ?? ForwarderRequestConfig.Empty) with { ActivityTimeout = timeout };
         return new(cluster with { HttpRequest = request });
+    }
+
+    private static ClusterConfig EnsurePassiveHealthCheck(ClusterConfig cluster)
+    {
+        // Passive checks use real traffic, so idle dev and QA apps are not kept awake.
+        if (cluster.HealthCheck?.Passive is not null)
+        {
+            return cluster;
+        }
+
+        var healthCheck = (cluster.HealthCheck ?? new HealthCheckConfig()) with
+        {
+            Passive = new PassiveHealthCheckConfig { Enabled = true, Policy = "TransportFailureRate" },
+        };
+        return cluster with { HealthCheck = healthCheck };
     }
 
     public ValueTask<RouteConfig> ConfigureRouteAsync(RouteConfig route, ClusterConfig? cluster, CancellationToken cancel)

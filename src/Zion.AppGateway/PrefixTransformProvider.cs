@@ -1,3 +1,4 @@
+using Yarp.ReverseProxy;
 using Yarp.ReverseProxy.Transforms;
 using Yarp.ReverseProxy.Transforms.Builder;
 
@@ -67,8 +68,11 @@ public sealed class PrefixTransformProvider(IConfiguration configuration) : ITra
 
         // A backend that doesn't know about the prefix redirects to "/login" and sets cookies on "/".
         // Rewrite both so links and sign-in work, and dev and QA stop overwriting each other's cookies.
-        var backend = context.Cluster?.Destinations?.Values.FirstOrDefault()?.Address;
-        var rewriter = new ResponseRewriter(prefix, backend);
+        var appPath = RouteConventions.GetAppPath(context.Route, prefix);
+        var backends = context.Cluster?.Destinations?.Values
+            .Select(d => d.Address)
+            .OfType<string>() ?? Enumerable.Empty<string>();
+        var rewriter = new ResponseRewriter(prefix, appPath, backends);
         context.AddResponseTransform(tc =>
         {
             // YARP runs response transforms after it has copied the backend's headers onto the
@@ -76,7 +80,20 @@ public sealed class PrefixTransformProvider(IConfiguration configuration) : ITra
             var headers = tc.HttpContext.Response.Headers;
             if (headers.TryGetValue("Location", out var location) && location.Count > 0)
             {
-                var rewritten = rewriter.RewriteLocation(location.ToString());
+                var rewritten = rewriter.RewriteLocation(
+                    location.ToString(),
+                    tc.HttpContext.Request.Host,
+                    path =>
+                    {
+                        // Resolved here, not in the constructor: IProxyStateLookup depends on the
+                        // transforms, so injecting it earlier would be a circular dependency.
+                        var lookup = tc.HttpContext.RequestServices.GetRequiredService<IProxyStateLookup>();
+                        return lookup.GetRoutes().Any(route =>
+                        {
+                            var routePrefix = RouteConventions.GetPrefix(route.Config);
+                            return routePrefix is not null && ResponseRewriter.IsUnder(path, routePrefix);
+                        });
+                    });
                 if (rewritten is not null)
                 {
                     headers.Location = rewritten;
@@ -85,7 +102,10 @@ public sealed class PrefixTransformProvider(IConfiguration configuration) : ITra
 
             if (headers.TryGetValue("Set-Cookie", out var cookies) && cookies.Count > 0)
             {
-                headers.SetCookie = cookies.Select(rewriter.RewriteCookie).ToArray();
+                headers.SetCookie = cookies
+                    .Where(c => c is not null)
+                    .Select(c => rewriter.RewriteCookie(c!))
+                    .ToArray();
             }
 
             return ValueTask.CompletedTask;

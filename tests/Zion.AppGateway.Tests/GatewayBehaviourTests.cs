@@ -40,6 +40,10 @@ public sealed class BehaviourBackend : IAsyncLifetime
                     ctx.Response.StatusCode = 302;
                     ctx.Response.Headers.Location = "https://accounts.example.com/login";
                     break;
+                case "/redirect-to":
+                    ctx.Response.StatusCode = 302;
+                    ctx.Response.Headers.Location = ctx.Request.Query["loc"].ToString();
+                    break;
                 case "/cookie":
                     ctx.Response.Headers.Append("Set-Cookie", "session=abc; Path=/; HttpOnly; SameSite=Lax");
                     ctx.Response.Headers.Append("Set-Cookie", "app=xyz; Path=/app; Secure");
@@ -134,10 +138,10 @@ public sealed class ResponseRewriteTests(BehaviourBackend backend) : IClassFixtu
 
         Assert.Equal(2, cookies.Length);
         Assert.Contains("session=abc", cookies[0]);
-        Assert.Contains("Path=/shop/api/", cookies[0]);
+        Assert.Equal("Path=/shop", ExtractPath(cookies[0]));
         Assert.Contains("HttpOnly", cookies[0]);
         Assert.Contains("SameSite=Lax", cookies[0]);
-        Assert.Contains("Path=/shop/api/app", cookies[1]);
+        Assert.Equal("Path=/shop/api/app", ExtractPath(cookies[1]));
         Assert.Contains("Secure", cookies[1]);
     }
 
@@ -156,16 +160,59 @@ public sealed class ResponseRewriteTests(BehaviourBackend backend) : IClassFixtu
     public async Task Dev_and_qa_cookies_do_not_share_a_path()
     {
         // Same backend, two prefixes: the cookie paths must differ or QA overwrites dev's token.
-        var dev = new BehaviourGatewayFactory(backend.Address, new() { ["Gateway:Hosts:dev"] = "" })
-            .CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        var qa = new BehaviourGatewayFactory(backend.Address, new() { ["Gateway:Hosts:qa"] = "" })
-            .CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var client = Client(new()
+        {
+            ["ReverseProxy:Routes:storeDev:ClusterId"] = "backend",
+            ["ReverseProxy:Routes:storeDev:Match:Path"] = "/store/api/{**catch-all}",
+            ["ReverseProxy:Routes:storeDev:Metadata:Environment"] = "dev",
+            ["ReverseProxy:Routes:storeQa:ClusterId"] = "backend",
+            ["ReverseProxy:Routes:storeQa:Match:Path"] = "/store/api/{**catch-all}",
+            ["ReverseProxy:Routes:storeQa:Metadata:Environment"] = "qa",
+        });
 
-        var devCookie = (await dev.GetAsync("/shop/api/cookie")).Headers.GetValues("Set-Cookie").First();
-        var qaCookie = (await qa.GetAsync("/shop/api/cookie")).Headers.GetValues("Set-Cookie").First();
+        var devCookie = (await client.GetAsync("/dev/store/api/cookie")).Headers.GetValues("Set-Cookie").First();
+        var qaCookie = (await client.GetAsync("/qa/store/api/cookie")).Headers.GetValues("Set-Cookie").First();
 
-        Assert.Equal("Path=/shop/api/", ExtractPath(devCookie));
-        Assert.Equal("Path=/shop/api/", ExtractPath(qaCookie));
+        Assert.Equal("Path=/dev/store", ExtractPath(devCookie));
+        Assert.Equal("Path=/qa/store", ExtractPath(qaCookie));
+    }
+
+    [Fact]
+    public async Task Redirect_to_a_second_destinations_own_host_stays_on_the_gateway()
+    {
+        var second = new BehaviourBackend();
+        await second.InitializeAsync();
+        try
+        {
+            var client = Client(new()
+            {
+                ["ReverseProxy:Clusters:backend:LoadBalancingPolicy"] = "RoundRobin",
+                ["ReverseProxy:Clusters:backend:Destinations:d0:Address"] = second.Address,
+            });
+
+            // Round robin reaches both destinations, so both addresses have to be known.
+            for (var i = 0; i < 4; i++)
+            {
+                var response = await client.GetAsync("/shop/api/redirect-absolute");
+
+                Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+                Assert.Equal("/shop/api/signed-in", response.Headers.Location!.OriginalString);
+            }
+        }
+        finally
+        {
+            await second.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Redirect_to_the_gateways_own_host_gets_the_prefix()
+    {
+        var loc = Uri.EscapeDataString("http://localhost/login");
+        var response = await Client().GetAsync($"/shop/api/redirect-to?loc={loc}");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/shop/api/login", response.Headers.Location!.OriginalString);
     }
 
     private static string ExtractPath(string cookie) =>

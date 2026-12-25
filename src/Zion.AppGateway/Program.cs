@@ -3,9 +3,12 @@ using System.Net;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.WebUtilities;
 using Yarp.ReverseProxy;
 using Yarp.ReverseProxy.Forwarder;
+using Yarp.ReverseProxy.Health;
 using Yarp.ReverseProxy.Model;
 using Zion.AppGateway;
 
@@ -85,6 +88,9 @@ builder.Services.AddReverseProxy()
     .AddConfigFilter<GatewayConfigFilter>()
     .AddTransforms<PrefixTransformProvider>();
 
+// The default needs 10 requests a minute, which dev and QA rarely get.
+builder.Services.Configure<TransportFailureRateHealthPolicyOptions>(o => o.MinimalTotalCountThreshold = 1);
+
 // Application Insights, only when the connection string is set (App Service app setting).
 if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
 {
@@ -99,6 +105,10 @@ app.UseForwardedHeaders();
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Requests");
 app.Use(async (context, next) =>
 {
+    // The query string can carry tokens and personal data, so it is kept out of the log
+    // line and out of the trace, which Azure Monitor would otherwise send in full.
+    context.Features.Get<IHttpActivityFeature>()?.Activity.SetTag("url.query", null);
+
     var started = Stopwatch.GetTimestamp();
     await next();
 
@@ -106,18 +116,17 @@ app.Use(async (context, next) =>
     var failed = error is not null && error.Error != ForwarderError.None;
     if (failed && !context.Response.HasStarted)
     {
-        await WriteErrorPageAsync(context, error!);
+        await WriteErrorPageAsync(context, error!, app.Environment);
     }
 
     requestLog.Log(
         failed ? LogLevel.Warning : LogLevel.Information,
-        "{Method} {Path}{Query} -> {Status} in {Elapsed} ms{Error}",
+        "{Method} {Path} -> {Status} in {Elapsed} ms{Error}",
         context.Request.Method,
         context.Request.Path,
-        context.Request.QueryString,
         context.Response.StatusCode,
         Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds),
-        failed ? $" ({error!.Error}: {error.Exception?.Message})" : "");
+        failed ? $" ({context.TraceIdentifier} {error!.Error}: {error.Exception?.Message})" : "");
 });
 
 app.MapGet("/healthz", (IHostEnvironment env) =>
@@ -130,23 +139,45 @@ app.UseMiddleware<BarePathRedirectMiddleware>();
 
 app.MapReverseProxy();
 
-// Which backends are up, last error and route list. No token needed: it shows no secrets.
+// Backend health and the route list. No token needed, so backend addresses are shown only in Development.
 app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env) =>
     Results.Text(StatusPage.Render(lookup, config, env), "text/html; charset=utf-8"));
 
 app.Run();
 
-static async Task WriteErrorPageAsync(HttpContext context, IForwarderErrorFeature error)
+static async Task WriteErrorPageAsync(HttpContext context, IForwarderErrorFeature error, IHostEnvironment env)
 {
-    var timedOut = error.Error == ForwarderError.RequestTimedOut;
-    context.Response.StatusCode = timedOut
-        ? StatusCodes.Status504GatewayTimeout
-        : StatusCodes.Status502BadGateway;
+    if (context.RequestAborted.IsCancellationRequested)
+    {
+        return;
+    }
+
+    var statusCode = context.Response.StatusCode;
     context.Response.ContentType = "text/html; charset=utf-8";
     context.Response.Headers.CacheControl = "no-store";
 
-    var title = timedOut ? "Gateway timeout" : "Bad gateway";
-    var detail = WebUtility.HtmlEncode(error.Exception?.Message ?? error.Error.ToString());
+    // The reason phrase keeps the HTTP wording, while the page reads like a sentence.
+    var reason = ReasonPhrases.GetReasonPhrase(statusCode);
+    var title = reason.Length == 0
+        ? "Gateway error"
+        : reason[..1] + reason[1..].ToLowerInvariant();
+    var message = statusCode switch
+    {
+        StatusCodes.Status413PayloadTooLarge => "The upload is larger than this gateway allows.",
+        >= 400 and < 500 => "The gateway could not read this request.",
+        StatusCodes.Status503ServiceUnavailable => "No backend is available for this address right now.",
+        StatusCodes.Status504GatewayTimeout => "The backend took too long to answer.",
+        _ => "The backend did not answer.",
+    };
+    var detail = env.IsDevelopment()
+        ? error.Exception?.Message
+        : null;
+    var statusLink = statusCode is >= 500 and < 600
+        ? """<p><a href="/gateway/status">Backend status</a></p>"""
+        : "";
+    var detailHtml = string.IsNullOrEmpty(detail)
+        ? ""
+        : $"<p><code>{WebUtility.HtmlEncode(detail)}</code></p>";
     await context.Response.WriteAsync($$"""
         <!doctype html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -161,10 +192,11 @@ static async Task WriteErrorPageAsync(HttpContext context, IForwarderErrorFeatur
         </style></head>
         <body><main>
           <h1>{{title}}</h1>
-          <p>The backend for <code>{{WebUtility.HtmlEncode(context.Request.Path)}}</code> did not answer.</p>
-          <p>This is usually a stopped app, a wrong backend address in the route file, or a request that took too long.</p>
-          <p><code>{{detail}}</code></p>
-          <p><a href="/gateway/status">Backend status</a></p>
+          <p>{{message}}</p>
+          <p><code>{{WebUtility.HtmlEncode(context.Request.Path)}}</code></p>
+          <p>Reference: <code>{{WebUtility.HtmlEncode(context.TraceIdentifier)}}</code></p>
+          {{detailHtml}}
+          {{statusLink}}
         </main></body></html>
         """);
 }

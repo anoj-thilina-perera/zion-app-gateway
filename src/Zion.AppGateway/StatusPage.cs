@@ -6,9 +6,9 @@ using Yarp.ReverseProxy.Model;
 namespace Zion.AppGateway;
 
 /// <summary>
-/// A plain HTML page at /gateway/status: every cluster with each backend's address and health,
-/// and every route with the path it answers. It shows no secrets: only the addresses that are
-/// already in the route files. Useful when a 502 leaves you guessing which backend is down.
+/// A plain HTML page at /gateway/status: every cluster with each backend's name and health,
+/// and every route with the path it answers. Backend addresses are shown only in Development,
+/// because the page needs no login. Useful when a 502 leaves you guessing which backend is down.
 /// </summary>
 public static class StatusPage
 {
@@ -43,7 +43,7 @@ public static class StatusPage
               Backend timeout: {{config["Gateway:BackendTimeout"] ?? "default"}}</p>
 
             <h2>Backends</h2>
-            <table><thead><tr><th>Cluster</th><th>Address</th><th>Health</th></tr></thead><tbody>
+            <table><thead><tr><th>Cluster</th><th>Backend</th><th>Health</th></tr></thead><tbody>
             """);
 
         foreach (var cluster in clusters)
@@ -52,23 +52,26 @@ public static class StatusPage
             if (destinations.Count == 0)
             {
                 html.Append($$"""
-                    <tr><td><code>{{cluster.ClusterId}}</code></td><td colspan="2" class="bad">no destinations configured</td></tr>
+                    <tr><td><code>{{WebUtility.HtmlEncode(cluster.ClusterId)}}</code></td><td colspan="2" class="bad">no destinations configured</td></tr>
                     """);
                 continue;
             }
 
             foreach (var destination in destinations)
             {
-                var health = destination.Health.Active.ToString();
+                var health = Health(destination.Health).ToString();
                 var css = health switch
                 {
                     "Healthy" => "ok",
                     "Unhealthy" => "bad",
                     _ => "unknown",
                 };
+                var backend = env.IsDevelopment()
+                    ? $"{destination.DestinationId} ({destination.Model.Config.Address})"
+                    : destination.DestinationId;
                 html.Append($$"""
-                    <tr><td><code>{{cluster.ClusterId}}</code></td>
-                    <td><code>{{WebUtility.HtmlEncode(destination.Model.Config.Address)}}</code></td>
+                    <tr><td><code>{{WebUtility.HtmlEncode(cluster.ClusterId)}}</code></td>
+                    <td><code>{{WebUtility.HtmlEncode(backend)}}</code></td>
                     <td class="{{css}}">{{WebUtility.HtmlEncode(health)}}</td></tr>
                     """);
             }
@@ -95,12 +98,26 @@ public static class StatusPage
 
         html.Append("""
             </tbody></table>
-            <p class="meta">Health is passive: a backend is marked unhealthy after a failed request, so it
-              reads Unknown until one fails. No active probes, so idle dev and QA apps stay asleep.</p>
+            <p class="meta">Health comes from real requests: a backend is Healthy or Unhealthy after its last requests, and Unknown until it gets one. An unhealthy backend goes back to Unknown after a minute. There are no active probes, so idle dev and QA apps stay asleep.</p>
             </main></body></html>
             """);
 
         return html.ToString();
+    }
+
+    private static DestinationHealth Health(DestinationHealthState health)
+    {
+        if (health.Active == DestinationHealth.Unhealthy || health.Passive == DestinationHealth.Unhealthy)
+        {
+            return DestinationHealth.Unhealthy;
+        }
+
+        if (health.Active == DestinationHealth.Healthy || health.Passive == DestinationHealth.Healthy)
+        {
+            return DestinationHealth.Healthy;
+        }
+
+        return DestinationHealth.Unknown;
     }
 
     private static string Mode(IConfiguration config)
