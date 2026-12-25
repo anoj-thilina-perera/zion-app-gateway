@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Yarp.ReverseProxy.Configuration;
+using Yarp.ReverseProxy.Health;
 
 namespace Zion.AppGateway;
 
@@ -19,6 +21,12 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
     private static readonly string[] Flags =
         [RouteConventions.KeepPrefix, RouteConventions.RedirectBarePath, GatewayConfigFilter.RequireTokenKey];
 
+    private static readonly string[] ClusterMetadataKeys =
+    [
+        ConsecutiveFailuresHealthPolicyOptions.ThresholdMetadataName,
+        TransportFailureRateHealthPolicyOptions.FailureRateLimitMetadataName,
+    ];
+
     /// <param name="configuration">The whole configuration, not only its ReverseProxy section.</param>
     /// <param name="inUse">The routes in use now, or an empty list at startup.</param>
     public CheckedConfig Read(IConfiguration configuration, IReadOnlyList<RouteConfig> inUse)
@@ -36,7 +44,7 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
 
         // The filters add the environment or the host name, so YARP's checks and the ones for
         // paths look at the filtered routes. A route that already has a problem skips them.
-        var problems = GatewayHostProblems(configuration).ToList();
+        var problems = GatewaySettingProblems(configuration).ToList();
         var clusters = config.Clusters.ToDictionary(c => c.ClusterId, StringComparer.OrdinalIgnoreCase);
         foreach (var cluster in config.Clusters)
         {
@@ -66,6 +74,7 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
         }
 
         problems.AddRange(SamePathProblems(routes));
+        problems.AddRange(AffinityKeyProblems(clusters.Values));
         problems.AddRange(LostEnvironments(config.Routes, inUse));
         return new CheckedConfig(config.Routes, config.Clusters, problems.Distinct().ToList());
     }
@@ -136,10 +145,29 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
                 ? error.Message
                 : $"{what} '{id}': {error.Message}");
 
-    private static IEnumerable<string> GatewayHostProblems(IConfiguration configuration) =>
-        configuration.GetSection("Gateway:Hosts").GetChildren()
-            .Where(child => !string.IsNullOrWhiteSpace(child.Value) && !IsHost(child.Value, allowWildcard: false))
-            .Select(child => $"Gateway:Hosts:{child.Key} is '{child.Value}'. Use only the host name, without https:// or a path.");
+    private static IEnumerable<string> GatewaySettingProblems(IConfiguration configuration)
+    {
+        foreach (var child in configuration.GetSection("Gateway:Hosts").GetChildren())
+        {
+            if (!string.IsNullOrWhiteSpace(child.Value) && !IsHost(child.Value, allowWildcard: false))
+            {
+                yield return $"Gateway:Hosts:{child.Key} is '{child.Value}'. Use only the host name, without https:// or a path.";
+            }
+        }
+
+        // Text that isn't a time at all is reported by the filter that uses this setting.
+        if (TimeSpan.TryParse(configuration["Gateway:BackendTimeout"], CultureInfo.InvariantCulture, out var timeout)
+            && DaysProblem("Gateway:BackendTimeout", timeout) is { } problem)
+        {
+            yield return problem;
+        }
+    }
+
+    // .NET reads "15" as 15 days, so a health check would run once and a request would never time out.
+    private static string? DaysProblem(string name, TimeSpan? value) =>
+        value is { TotalDays: >= 1 } time
+            ? string.Create(CultureInfo.InvariantCulture, $"{name} is {time.TotalDays:0.##} days. Write 15 seconds as '00:00:15'.")
+            : null;
 
     private IEnumerable<string> ClusterProblems(IConfigurationSection section, ClusterConfig cluster)
     {
@@ -147,6 +175,11 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
         foreach (var name in UnknownNames(section, typeof(ClusterConfig)))
         {
             yield return $"{what} has an unknown setting '{name}'.";
+        }
+
+        foreach (var problem in ClusterSettingProblems(section, cluster))
+        {
+            yield return problem;
         }
 
         if (cluster.Destinations is not { Count: > 0 })
@@ -175,6 +208,57 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
             if (AddressProblem(address) is { } problem)
             {
                 yield return $"{place}: {problem}";
+            }
+        }
+    }
+
+    private static IEnumerable<string> ClusterSettingProblems(IConfigurationSection section, ClusterConfig cluster)
+    {
+        var what = $"Cluster '{cluster.ClusterId}'";
+        (string Name, TimeSpan? Value)[] times =
+        [
+            ("HealthCheck:Active:Interval", cluster.HealthCheck?.Active?.Interval),
+            ("HealthCheck:Active:Timeout", cluster.HealthCheck?.Active?.Timeout),
+            ("HealthCheck:Passive:ReactivationPeriod", cluster.HealthCheck?.Passive?.ReactivationPeriod),
+            ("HttpRequest:ActivityTimeout", cluster.HttpRequest?.ActivityTimeout),
+        ];
+        foreach (var (name, value) in times)
+        {
+            if (DaysProblem(name, value) is { } problem)
+            {
+                yield return $"{what}: {problem}";
+            }
+        }
+
+        if (cluster.HealthCheck?.Active?.Path is { Length: > 0 } path && !path.StartsWith('/'))
+        {
+            yield return $"{what}: the health check path '{path}' must start with '/'.";
+        }
+
+        if (cluster.HealthCheck?.Active?.Query is { Length: > 0 } query && !query.StartsWith('?'))
+        {
+            yield return $"{what}: the health check query '{query}' must start with '?'.";
+        }
+
+        // YARP treats a missing Enabled as off, without saying so.
+        foreach (var name in new[] { "SessionAffinity", "HealthCheck:Active", "HealthCheck:Passive" })
+        {
+            var child = section.GetSection(name);
+            if (child.Exists() && child.GetSection("Enabled").Value is null)
+            {
+                yield return $"{what} has settings for {name}, but no Enabled. Set it to 'true' or 'false'.";
+            }
+        }
+
+        foreach (var (key, value) in cluster.Metadata ?? new Dictionary<string, string>())
+        {
+            if (!ClusterMetadataKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
+            {
+                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: {string.Join(", ", ClusterMetadataKeys)}.";
+            }
+            else if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            {
+                yield return $"{what}: Metadata '{key}' is '{value}'. Use a number.";
             }
         }
     }
@@ -335,6 +419,27 @@ public sealed class ConfigChecks(IConfigValidator validator, IEnumerable<IProxyC
                         yield return $"Routes '{group[i].RouteId}' and '{group[j].RouteId}' both match {PathOf(group[i])}. Change the path, host, method or order of one of them.";
                     }
                 }
+            }
+        }
+    }
+
+    private static IEnumerable<string> AffinityKeyProblems(IEnumerable<ClusterConfig> clusters)
+    {
+        // ASP.NET Core ignores case when it looks up a cookie.
+        var byName = clusters
+            .Where(cluster => cluster.SessionAffinity is { Enabled: true, AffinityKeyName.Length: > 0 })
+            .GroupBy(cluster => cluster.SessionAffinity!.AffinityKeyName, cluster => cluster.ClusterId, StringComparer.OrdinalIgnoreCase);
+        foreach (var ids in byName)
+        {
+            // With such a name the gateway starts fine, and then every request gets a 502.
+            if (!Regex.IsMatch(ids.Key, @"^[A-Za-z0-9_.-]+\z"))
+            {
+                yield return $"Cluster '{ids.First()}': the AffinityKeyName '{ids.Key}' can't be used as a cookie name. Use only letters, digits, '-', '_' and '.'.";
+            }
+
+            if (ids.Count() > 1)
+            {
+                yield return $"Clusters '{string.Join("', '", ids)}' have the same AffinityKeyName '{ids.Key}', so users would jump between backends. Give each cluster its own, or leave it out.";
             }
         }
     }

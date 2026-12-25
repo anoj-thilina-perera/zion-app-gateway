@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Forwarder;
 
@@ -15,6 +16,7 @@ namespace Zion.AppGateway;
 /// </list>
 /// It also gives every cluster Gateway:BackendTimeout unless the cluster sets its own,
 /// turns on passive health checks for every cluster that doesn't set its own,
+/// gives every cluster with sticky sessions its own cookie name and a Secure cookie on https,
 /// and maps Metadata "RequireToken": "true" to the gateway-token authorization policy.
 /// </summary>
 public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyConfigFilter
@@ -27,6 +29,7 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     public ValueTask<ClusterConfig> ConfigureClusterAsync(ClusterConfig cluster, CancellationToken cancel)
     {
         cluster = EnsurePassiveHealthCheck(cluster);
+        cluster = EnsureSessionAffinity(cluster);
 
         var timeout = configuration.GetValue<TimeSpan?>("Gateway:BackendTimeout");
         if (timeout is null || cluster.HttpRequest?.ActivityTimeout is not null)
@@ -51,6 +54,27 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
             Passive = new PassiveHealthCheckConfig { Enabled = true, Policy = "TransportFailureRate" },
         };
         return cluster with { HealthCheck = healthCheck };
+    }
+
+    private static ClusterConfig EnsureSessionAffinity(ClusterConfig cluster)
+    {
+        if (cluster.SessionAffinity is not { Enabled: true } affinity)
+        {
+            return cluster;
+        }
+
+        // Every cluster needs its own cookie. With a shared one, each answer replaces the other
+        // cluster's cookie, and users jump between backends.
+        var usesHeader = string.Equals(affinity.Policy, "CustomHeader", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(affinity.AffinityKeyName) && !usesHeader)
+        {
+            affinity = affinity with { AffinityKeyName = "sticky-" + Regex.Replace(cluster.ClusterId, "[^A-Za-z0-9_.-]", "-") };
+        }
+
+        // YARP's default never makes the cookie Secure, not even on https.
+        var cookie = affinity.Cookie ?? new SessionAffinityCookieConfig();
+        cookie = cookie with { SecurePolicy = cookie.SecurePolicy ?? CookieSecurePolicy.SameAsRequest };
+        return cluster with { SessionAffinity = affinity with { Cookie = cookie } };
     }
 
     public ValueTask<RouteConfig> ConfigureRouteAsync(RouteConfig route, ClusterConfig? cluster, CancellationToken cancel)

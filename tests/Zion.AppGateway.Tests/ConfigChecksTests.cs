@@ -105,8 +105,15 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Routes:dev-shop-api:Match:Path", null, "Route 'dev-shop-api' requires Hosts or Path specified. Set the Path to '/{**catchall}' to match all requests.")]
     [InlineData("Clusters:dev-shop-api:LoadBalancingPolicy", "Nope", "No matching ILoadBalancingPolicy found for the load balancing policy 'Nope' set on the cluster 'dev-shop-api'.")]
     [InlineData("Gateway:BackendTimeout", "soon", "Failed to convert configuration value 'soon' at 'Gateway:BackendTimeout' to type 'System.TimeSpan'.")]
+    [InlineData("Gateway:BackendTimeout", "240", "Gateway:BackendTimeout is 240 days. Write 15 seconds as '00:00:15'.")]
     [InlineData("Routes:dev-shop-api:Order", "many", "Route 'dev-shop-api': The input string 'many' was not in a correct format.")]
     [InlineData("Clusters:dev-shop-api:HttpClient:MaxConnectionsPerServer", "many", "Cluster 'dev-shop-api': The input string 'many' was not in a correct format.")]
+    [InlineData("Clusters:dev-shop-api:HttpRequest:ActivityTimeout", "15", "Cluster 'dev-shop-api': HttpRequest:ActivityTimeout is 15 days. Write 15 seconds as '00:00:15'.")]
+    [InlineData("Clusters:dev-shop-api:SessionAffinity:AffinityKeyName", "k", "Cluster 'dev-shop-api' has settings for SessionAffinity, but no Enabled. Set it to 'true' or 'false'.")]
+    [InlineData("Clusters:dev-shop-api:HealthCheck:Active:Interval", "00:00:15", "Cluster 'dev-shop-api' has settings for HealthCheck:Active, but no Enabled. Set it to 'true' or 'false'.")]
+    [InlineData("Clusters:dev-shop-api:HealthCheck:Passive:ReactivationPeriod", "00:01:00", "Cluster 'dev-shop-api' has settings for HealthCheck:Passive, but no Enabled. Set it to 'true' or 'false'.")]
+    [InlineData("Clusters:dev-shop-api:Metadata:X", "1", "Cluster 'dev-shop-api' has an unknown Metadata key 'X'. Known keys: ConsecutiveFailuresHealthPolicy.Threshold, TransportFailureRateHealthPolicy.RateLimit.")]
+    [InlineData("Clusters:dev-shop-api:Metadata:ConsecutiveFailuresHealthPolicy.Threshold", "abc", "Cluster 'dev-shop-api': Metadata 'ConsecutiveFailuresHealthPolicy.Threshold' is 'abc'. Use a number.")]
     public void Bad_setting_is_refused_with_one_clear_message(string key, string? value, string expected)
     {
         var result = Check((key, value));
@@ -127,6 +134,30 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
         "Routes:dev-shop-api:Metadata:Environment", null,
         "Routes:dev-shop-api:Match:Path", "/healthz/x",
         "Route 'dev-shop-api': '/healthz/x' belongs to the gateway itself. Use another path.")]
+    [InlineData(
+        "Clusters:dev-shop-api:HealthCheck:Active:Enabled", "false",
+        "Clusters:dev-shop-api:HealthCheck:Active:Interval", "15",
+        "Cluster 'dev-shop-api': HealthCheck:Active:Interval is 15 days. Write 15 seconds as '00:00:15'.")]
+    [InlineData(
+        "Clusters:dev-shop-api:HealthCheck:Active:Enabled", "false",
+        "Clusters:dev-shop-api:HealthCheck:Active:Timeout", "15",
+        "Cluster 'dev-shop-api': HealthCheck:Active:Timeout is 15 days. Write 15 seconds as '00:00:15'.")]
+    [InlineData(
+        "Clusters:dev-shop-api:HealthCheck:Passive:Enabled", "false",
+        "Clusters:dev-shop-api:HealthCheck:Passive:ReactivationPeriod", "15",
+        "Cluster 'dev-shop-api': HealthCheck:Passive:ReactivationPeriod is 15 days. Write 15 seconds as '00:00:15'.")]
+    [InlineData(
+        "Clusters:dev-shop-api:HealthCheck:Active:Enabled", "false",
+        "Clusters:dev-shop-api:HealthCheck:Active:Path", "healthz",
+        "Cluster 'dev-shop-api': the health check path 'healthz' must start with '/'.")]
+    [InlineData(
+        "Clusters:dev-shop-api:HealthCheck:Active:Enabled", "false",
+        "Clusters:dev-shop-api:HealthCheck:Active:Query", "full=1",
+        "Cluster 'dev-shop-api': the health check query 'full=1' must start with '?'.")]
+    [InlineData(
+        "Clusters:dev-shop-api:SessionAffinity:Enabled", "true",
+        "Clusters:dev-shop-api:SessionAffinity:AffinityKeyName", "my cookie",
+        "Cluster 'dev-shop-api': the AffinityKeyName 'my cookie' can't be used as a cookie name. Use only letters, digits, '-', '_' and '.'.")]
     public void Two_bad_settings_are_refused_with_one_clear_message(
         string key1, string? value1, string key2, string? value2, string expected)
     {
@@ -142,6 +173,9 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Gateway:Hosts:dev", "dev.example.com:8443")]
     [InlineData("Routes:dev-shop-api:Match:Path", "/healthzone/x")]
     [InlineData("Routes:dev-shop-api:Metadata:RequireToken", "true")]
+    [InlineData("Clusters:dev-shop-api:HttpRequest:ActivityTimeout", "00:10:00")]
+    [InlineData("Clusters:dev-shop-api:Metadata:ConsecutiveFailuresHealthPolicy.Threshold", "3")]
+    [InlineData("Clusters:dev-shop-api:Metadata:TransportFailureRateHealthPolicy.RateLimit", "0.5")]
     public void Allowed_single_change_is_not_refused(string key, string? value)
     {
         Assert.Empty(Check((key, value)).Problems);
@@ -159,6 +193,11 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Routes:dev-shop-api:Metadata:RequireToken", "false", "Routes:dev-shop-api:AuthorizationPolicy", "default", null, null)]
     [InlineData("Routes:dev-shop-api:Match:Path", "/shop/x/{id}", "Routes:dev-shop-app:Match:Path", "/shop/x/{id:int}", null, null)]
     [InlineData("Routes:dev-shop-app:Match:Path", "/shop/api/{**catch-all}", "Routes:dev-shop-api:Match:Methods:0", "GET", null, null)]
+    [InlineData("Clusters:dev-shop-api:HealthCheck:Active:Enabled", "true", "Clusters:dev-shop-api:HealthCheck:Active:Interval", "00:00:15", null, null)]
+    [InlineData("Clusters:dev-shop-api:HealthCheck:Active:Enabled", "true", "Clusters:dev-shop-api:HealthCheck:Active:Path", "/healthz", null, null)]
+    [InlineData("Clusters:dev-shop-api:HealthCheck:Active:Enabled", "true", "Clusters:dev-shop-api:HealthCheck:Active:Query", "?full=1", null, null)]
+    [InlineData("Clusters:dev-shop-api:SessionAffinity:Enabled", "false", "Clusters:dev-shop-api:SessionAffinity:AffinityKeyName", "x y", null, null)]
+    [InlineData("Clusters:dev-shop-api:SessionAffinity:Enabled", "true", "Clusters:dev-shop-app:SessionAffinity:Enabled", "true", null, null)]
     public void Allowed_changes_are_not_refused(
         string key1, string? value1, string? key2, string? value2, string? key3, string? value3)
     {
@@ -179,6 +218,44 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
             ("Clusters:dev-shop-api:Destinations:d1:Metadata:any", "x"));
 
         Assert.Empty(result.Problems);
+    }
+
+    [Fact]
+    public void Clusters_with_different_affinity_names_are_not_refused()
+    {
+        var result = Check(
+            ("Clusters:dev-shop-api:SessionAffinity:Enabled", "true"),
+            ("Clusters:dev-shop-api:SessionAffinity:AffinityKeyName", "api"),
+            ("Clusters:dev-shop-app:SessionAffinity:Enabled", "true"),
+            ("Clusters:dev-shop-app:SessionAffinity:AffinityKeyName", "app"));
+
+        Assert.Empty(result.Problems);
+    }
+
+    [Fact]
+    public void Same_affinity_name_in_a_disabled_cluster_is_not_refused()
+    {
+        var result = Check(
+            ("Clusters:dev-shop-api:SessionAffinity:Enabled", "true"),
+            ("Clusters:dev-shop-api:SessionAffinity:AffinityKeyName", "sticky"),
+            ("Clusters:dev-shop-app:SessionAffinity:Enabled", "false"),
+            ("Clusters:dev-shop-app:SessionAffinity:AffinityKeyName", "sticky"));
+
+        Assert.Empty(result.Problems);
+    }
+
+    [Fact]
+    public void Two_clusters_with_the_same_affinity_name_are_refused_also_in_another_case()
+    {
+        var result = Check(
+            ("Clusters:dev-shop-api:SessionAffinity:Enabled", "true"),
+            ("Clusters:dev-shop-api:SessionAffinity:AffinityKeyName", "sticky"),
+            ("Clusters:dev-shop-app:SessionAffinity:Enabled", "true"),
+            ("Clusters:dev-shop-app:SessionAffinity:AffinityKeyName", "Sticky"));
+
+        Assert.Equal(
+            ["Clusters 'dev-shop-api', 'dev-shop-app' have the same AffinityKeyName 'sticky', so users would jump between backends. Give each cluster its own, or leave it out."],
+            result.Problems);
     }
 
     [Fact]

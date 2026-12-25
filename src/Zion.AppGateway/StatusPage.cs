@@ -135,7 +135,7 @@ public static class StatusPage
 
         html.Append("""
             </tbody></table>
-            <p class="meta">Health comes from real requests: a backend is Healthy or Unhealthy after its last requests, and Unknown until it gets one. An unhealthy backend goes back to Unknown after a minute. There are no active probes, so idle dev and QA apps stay asleep.</p>
+            <p class="meta">Health comes from real requests, and from health checks if a cluster has them. Unknown means there was no request or check yet. An unhealthy backend gets no requests for a minute, or until its health check succeeds, unless no other backend is healthy.</p>
             </main></body></html>
             """);
 

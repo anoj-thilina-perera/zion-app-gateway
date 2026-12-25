@@ -142,7 +142,14 @@ app.UseAuthorization();
 
 app.UseMiddleware<BarePathRedirectMiddleware>();
 
-app.MapReverseProxy();
+// The last three are what MapReverseProxy() adds by itself. Failover comes first, so it can run them again.
+app.MapReverseProxy(proxy =>
+{
+    proxy.UseMiddleware<FailoverMiddleware>();
+    proxy.UseSessionAffinity();
+    proxy.UseLoadBalancing();
+    proxy.UsePassiveHealthChecks();
+});
 
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
 app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider) =>
