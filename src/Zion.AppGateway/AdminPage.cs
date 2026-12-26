@@ -14,6 +14,7 @@ public static class AdminPage
     public static readonly IResult NoSuchVersion = Error((StatusCodes.Status404NotFound, "This version doesn't exist."));
 
     private const string VersionPath = "versions/";
+    private const string BackupPath = "/backup";
 
     /// <summary>Exact paths, because a route for every path would get one such as "/healthz//".</summary>
     private static readonly string[] AlsoOnAdminHost = ["/gateway/status", "/gateway/status/", "/healthz", "/healthz/"];
@@ -30,6 +31,7 @@ public static class AdminPage
         ["draft.js"] = ("text/javascript", Read("draft.js")),
         ["audit.js"] = ("text/javascript", Read("audit.js")),
         ["requests.js"] = ("text/javascript", Read("requests.js")),
+        ["backup.js"] = ("text/javascript", Read("backup.js")),
     };
 
     /// <summary>
@@ -118,6 +120,8 @@ public static class AdminPage
             "requests" => Results.Json(data.Requests()),
             "versions" => await FromStorageAsync(() => Results.Json(data.Versions())),
             "audit" => await AuditAsync(data, context.Request.Query["before"]),
+            _ when path.StartsWith(VersionPath, StringComparison.Ordinal) && path.EndsWith(BackupPath, StringComparison.Ordinal) =>
+                await FromStorageAsync(() => BackupFile(context, access, data, path[VersionPath.Length..^BackupPath.Length])),
             _ when path.StartsWith(VersionPath, StringComparison.Ordinal) =>
                 await FromStorageAsync(() => data.Version(path[VersionPath.Length..]) is { } found ? Results.Json(found) : NoSuchVersion),
             _ => Results.NotFound(),
@@ -133,9 +137,26 @@ public static class AdminPage
         }
 
         data.ClearRequests();
-        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Config")
-            .LogInformation("The list of recent requests was cleared on the admin page by {Who}", access.Who(context));
+        Logger(context).LogInformation("The list of recent requests was cleared on the admin page by {Who}", access.Who(context));
         return Results.Json(new { });
+    }
+
+    private static IResult BackupFile(HttpContext context, AdminAccess access, AdminData data, string version)
+    {
+        try
+        {
+            if (data.BackupOf(version) is not { } backup)
+            {
+                return NoSuchVersion;
+            }
+
+            Logger(context).LogInformation("A backup of version {Version} was downloaded on the admin page by {Who}", version, access.Who(context));
+            return Results.Bytes(backup.ToJson(), "application/json");
+        }
+        catch (FormatException ex)
+        {
+            return Error((StatusCodes.Status422UnprocessableEntity, ex.Message));
+        }
     }
 
     private static Task<IResult> AuditAsync(AdminData data, string? olderThan) =>
@@ -152,6 +173,9 @@ public static class AdminPage
         // An app on the same address that opens this page gets no hold on its window.
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
     }
+
+    public static ILogger Logger(HttpContext context) =>
+        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Config");
 
     /// <summary>For work with the published versions, which may be on a network share.</summary>
     public static async Task<IResult> FromStorageAsync(Func<IResult> work)

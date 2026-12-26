@@ -351,10 +351,11 @@ To set it up on App Service:
 dotnet Zion.AppGateway.dll publish-routes <folder> "<note>"   # checks services.json, routes.dev.json and routes.qa.json, and publishes them as a new version
 dotnet Zion.AppGateway.dll use-routes 7                       # goes back to version 7, or forward to it
 dotnet Zion.AppGateway.dll list-routes                        # lists all versions and marks the one in use
+dotnet Zion.AppGateway.dll backup-routes <new file>           # saves the version in use as a backup, or another one: backup-routes <new file> 7
 ```
 
-- **Checked first:** both commands run the [configuration checks](#configuration-checks), and change nothing when there's a problem. They use the settings of the shell they run in, so settings such as `Gateway__AllowedBackends__0` have to be there too.
-- **Files:** `publish-routes` takes a folder with `services.json`, `routes.dev.json` and `routes.qa.json`. It refuses a folder without `services.json` when the version in use has one.
+- **Checked first:** `publish-routes` and `use-routes` run the [configuration checks](#configuration-checks), and change nothing when there's a problem. They use the settings of the shell they run in, so settings such as `Gateway__AllowedBackends__0` have to be there too.
+- **Files:** `publish-routes` takes a folder with `services.json`, `routes.dev.json` and `routes.qa.json`. It refuses a folder without `services.json` when the version in use has one. It also takes a [backup](#backup-and-restore).
 - **How fast:** every gateway looks for another version every 10 seconds. To change that, set `Gateway:RoutesCheckSeconds` to a whole number from 1 to 3600.
 - **All files change together,** and requests that are running aren't cut off.
 - **A version that a gateway refuses:** it keeps the one it has. The log says why, and `/gateway/status` shows the refusal and the version in use.
@@ -362,12 +363,12 @@ dotnet Zion.AppGateway.dll list-routes                        # lists all versio
 - **Nothing published yet:** if the folder is empty and there's no copy, the gateway uses the deployed files. A missing folder counts as storage that is down.
 - **Don't edit a published version.** Publish a new one. The gateway reads a version only once, and never deletes old ones.
 - **Write access:** whoever can write to the folder can change every route. The gateway itself writes to it only when somebody publishes a version on the [admin page](#edit-on-the-page).
-- **App settings** still override values in the files. For an address from `services.json`, use the names of its cluster, for example `ReverseProxy__Clusters__dev-orders-api__Destinations__d1__Address`.
+- **App settings** still override values in the files. For an address from `services.json`, use the names of its cluster, for example `ReverseProxy__Clusters__dev-orders-api__Destinations__d1__Address`. This doesn't work on App Service, which [allows only letters, numbers, `.` and `_`](https://learn.microsoft.com/azure/app-service/configure-common) in the name of a setting. Publish a new version there instead, or give a route in the route files a name without a dash.
 - **To remove all routes of an environment,** keep one, for example a [mock](#mock-responses) with status 410. Losing all of them is refused, because it's usually an accident.
 
 ## Admin page
 
-`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the [most recent requests](#recent-requests), the API clients, the [published versions](#change-routes-without-a-deployment) with their files, and the [audit log](#audit-log). It can also change services and routes, as in [Edit on the page](#edit-on-the-page).
+`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the [most recent requests](#recent-requests), the API clients, the [published versions](#change-routes-without-a-deployment) with their files and [backups](#backup-and-restore), and the [audit log](#audit-log). It can also change services and routes, as in [Edit on the page](#edit-on-the-page).
 
 In Development it's open. Elsewhere it's off until you add a key:
 
@@ -440,6 +441,18 @@ The view "Audit log" shows who published a version or switched to another one, w
 - **Where:** one small file per change in the folder `audit` next to the versions. When it can't be written, nothing is published. The gateway never deletes or changes these files.
 - **What isn't covered:** whoever can write to the folder can also change the records, or replace files there without a record. Changes of app settings, such as a new admin key, aren't in it either. For a second copy outside of the folder, keep the gateway's own log: it has a line for every change made on the page.
 - **Older changes:** versions that were published before this feature are in the view "Versions" only.
+
+### Backup and restore
+
+A backup is one JSON file with a published version: `services.json` and both route files, with their comments. Keep it outside the gateway's storage, or use it to move a configuration to another gateway.
+
+- **To save one,** choose "Download backup" in the view "Versions", or run [`backup-routes`](#change-routes-without-a-deployment). It needs published versions (`Gateway:RoutesFolder`).
+- **To restore it on the page,** open the view "Changes" and choose the file. You see which files are different and pick the ones you want. They go into your draft, where you look at every changed line, check them and publish them as a new version. It needs what [editing](#edit-on-the-page) needs.
+- **To restore it without the page,** run `publish-routes <backup file>`. That works on the Free plan (F1) too.
+- **Values that may be secrets aren't in it:** passwords, tokens and keys, for example a key that a transform adds for a backend. The backup says where they were, and the gateway refuses the files until you type them again. If you keep such a value in an app setting instead, such as `ReverseProxy__Routes__shopPricesDev__Transforms__0__Set`, it's never in the files and nothing is missing. On App Service that works only for a route without a dash in its name.
+- **What it can't recognize:** a secret under a harmless name, such as a short password in a mock response. Treat a backup like your configuration, and don't put it in a public place.
+- **What isn't in it:** app settings, such as the admin keys and `Gateway:AllowedBackends`, older versions, and the audit log. The hashes of API keys are in it, so the clients' keys work after a restore.
+- **Who did it:** a download is in the gateway's log. A restore is a new version, so it's in the audit log, and its note names the backup.
 
 ## Monitoring
 

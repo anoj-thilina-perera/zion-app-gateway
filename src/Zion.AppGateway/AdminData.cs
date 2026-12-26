@@ -98,13 +98,29 @@ public sealed class AdminData(
         : new { IsOn = true, Current = stored.Store.Current(), Versions = stored.Store.Versions() };
 
     /// <summary>The files of a version as they were published, or null when it doesn't exist.</summary>
-    public object? Version(string name)
+    /// <exception cref="IOException">The storage can't be read.</exception>
+    public object? Version(string name) =>
+        FilesOf(name) is { } files
+            ? new { Name = name, Files = files.ToDictionary(file => file.Key, file => Encoding.UTF8.GetString(file.Value)) }
+            : null;
+
+    /// <summary>A version as a file to keep somewhere else, or null when it doesn't exist.</summary>
+    /// <exception cref="IOException">The storage can't be read.</exception>
+    /// <exception cref="FormatException">A file of the version isn't valid JSON.</exception>
+    public Backup? BackupOf(string name) => FilesOf(name) is { } files ? Backup.Of(name, files, time.GetUtcNow()) : null;
+
+    private IReadOnlyDictionary<string, byte[]>? FilesOf(string name)
     {
+        // The name becomes part of a path, so nothing else may be in it.
+        if (stored is null || RouteStore.ParseName(name) != name)
+        {
+            return null;
+        }
+
+        stored.Store.ThrowWhenGone();
         try
         {
-            return stored is not null && RouteStore.ParseName(name) == name
-                ? new { Name = name, Files = stored.Store.Read(name).ToDictionary(file => file.Key, file => Encoding.UTF8.GetString(file.Value)) }
-                : null;
+            return stored.Store.Read(name);
         }
         catch (DirectoryNotFoundException)
         {

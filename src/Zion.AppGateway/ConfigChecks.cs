@@ -58,7 +58,7 @@ public sealed class ConfigChecks(
 
         // The filters add the environment or the host name, so YARP's checks and the ones for
         // paths look at the filtered routes. A route that already has a problem skips them.
-        var problems = GatewaySettingProblems(configuration).ToList();
+        List<string> problems = [.. GatewaySettingProblems(configuration), .. RemovedValueProblems(configuration)];
         var adminHost = configuration[AdminAccess.HostSetting];
         var clusters = config.Clusters.ToDictionary(c => c.ClusterId, StringComparer.OrdinalIgnoreCase);
         foreach (var cluster in config.Clusters)
@@ -239,6 +239,13 @@ public sealed class ConfigChecks(
             yield return problem;
         }
     }
+
+    // An app setting with the real value replaces it, and then nothing is missing.
+    private static IEnumerable<string> RemovedValueProblems(IConfiguration configuration) =>
+        configuration.AsEnumerable()
+            .Where(setting => setting.Value == SecretValues.Placeholder)
+            .Select(setting => $"{setting.Key} has no value. The backup doesn't have it, because it may be a secret. Type it in, or add it as an app setting.")
+            .Order(StringComparer.OrdinalIgnoreCase);
 
     // .NET reads "15" as 15 days, so a health check would run once and a request would never time out.
     private static string? DaysProblem(string name, TimeSpan? value) =>

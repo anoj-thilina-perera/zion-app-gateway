@@ -31,7 +31,7 @@ export function createEditor({ h, request, errorText, render, getData, reload, f
     if (!el || el.id === "filter") return false;
     if (el.tagName === "TEXTAREA") return true;
     if (el.tagName !== "INPUT") return false;
-    return !["checkbox", "radio", "button", "submit"].includes((el.getAttribute("type") || "text").toLowerCase());
+    return !["checkbox", "radio", "button", "submit", "file"].includes((el.getAttribute("type") || "text").toLowerCase());
   }
   function clearArmed() { if (armedTimer) clearTimeout(armedTimer); armedTimer = null; armed = null; }
   function twoLabel(id, label, alt) { return armed === id ? alt : label; }
@@ -67,6 +67,18 @@ export function createEditor({ h, request, errorText, render, getData, reload, f
     }
     servicesError = { text: errorText(res), link: false }; render();
     return false;
+  }
+
+  async function openDraft() { return !!draft || await loadDraft(); }
+  function draftFile(name) { return draft ? norm(draft.files[name]) : ""; }
+  function takeOver(files, newNote) {
+    if (!draft) return;
+    Object.assign(draft.files, files);
+    note = newNote;
+    closedFiles = new Set(FILES.filter(f => !Object.hasOwn(files, f)));
+    form = null; problems = null; error = null; message = null; servicesError = null; done = null;
+    clearArmed(); invalidateMaps();
+    render();
   }
 
   function rulesFrom(meta) {
@@ -424,7 +436,7 @@ export function createEditor({ h, request, errorText, render, getData, reload, f
 
   return {
     isOn, typing, dirty, reset, viewChanged, lockButton, servicesTop, serviceInfo, actionsCell, newServiceRows,
-    changesView, versionsBanner: statusBanners, useVersionButton,
+    changesView, versionsBanner: statusBanners, useVersionButton, openDraft, draftFile, takeOver,
     navCount() { const n = changedFiles().length; return n || null; },
   };
 }

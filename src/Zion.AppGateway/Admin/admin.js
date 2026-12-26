@@ -1,6 +1,7 @@
 import { createEditor } from "/gateway/admin/editor.js";
 import { createAudit } from "/gateway/admin/audit.js";
 import { createRequests } from "/gateway/admin/requests.js";
+import { createBackup } from "/gateway/admin/backup.js";
 "use strict";
 
 const BASE = "/gateway/admin", root = document.getElementById("app");
@@ -122,6 +123,7 @@ function errorText(res) {
   return "The gateway answered with status " + res.status + ".";
 }
 const editor = createEditor({ h, request, errorText, render, getData: () => data, reload: loadData, focus: name => { pendingFocus = name; } });
+const backup = createBackup({ h, request, errorText, render, focus: name => { pendingFocus = name; }, fmtDate, editor });
 const audit = createAudit({ h, request, errorText, render, focus: name => { pendingFocus = name; }, fmtDate, wrapTable, th });
 const requests = createRequests({ h, request, errorText, render, focus: name => { pendingFocus = name; }, fmtTime, wrapTable, th, matches, envMatch });
 
@@ -264,7 +266,7 @@ function filesBox(name) {
 }
 
 function versionsView() {
-  const out = [...editor.versionsBanner()];
+  const out = [...editor.versionsBanner(), backup.banner()];
   if (vstate.error) out.push(h("div", { class: "banner danger", role: "alert" }, h("p", { text: vstate.error })));
   if (!vstate.data) {
     if (vstate.loading) out.push(h("p", { class: "muted", text: "Loading versions." }));
@@ -287,6 +289,7 @@ function versionsView() {
       h("td", { class: "note" }, v.note == null ? null : String(v.note)),
       h("td", {}, state ? h("span", { class: cls, text: state }) : null),
       h("td", { class: "actions" }, h("button", { type: "button", "data-focus": "files-" + v.name, text: "Show files", onclick: () => showFiles(v.name) }),
+        backup.downloadButton(v.name),
         editor.isOn() && (v.name !== cfg.version || v.name !== current) ? editor.useVersionButton(v.name, current, loadVersions) : null));
   });
   if (!rows.length) rows.push(emptyRow(5, "No versions."));
@@ -312,7 +315,7 @@ function viewContent() {
   if (v === "clients") return clientsView();
   if (v === "requests") return requests.view();
   if (v === "audit") return audit.view();
-  if (v === "changes") return editor.changesView();
+  if (v === "changes") return h("div", {}, backup.restorePanel(), editor.changesView());
   return versionsView();
 }
 function appView() {
@@ -462,6 +465,7 @@ async function submitKey(e) {
     updatedAt = snapshotTime(data);
     resetVersions();
     audit.reset();
+    backup.reset();
     requests.reset();
     editor.reset();
     render();
@@ -480,6 +484,7 @@ async function submitKey(e) {
 function lock() {
   editor.reset();
   audit.reset();
+  backup.reset();
   requests.reset();
   session += 1;
   key = null; data = null; authed = false; fatal = null; signinError = ""; stale = false; loading = false; updatedAt = null;
@@ -513,6 +518,7 @@ window.addEventListener("hashchange", () => {
   if (next === view) return;
   view = next;
   editor.viewChanged();
+  backup.reset();
   render(true);
   if (activeView() === "versions") loadVersions();
   if (activeView() === "audit") audit.load();

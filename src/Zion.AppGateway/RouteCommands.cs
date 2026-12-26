@@ -3,16 +3,17 @@ using System.Globalization;
 namespace Zion.AppGateway;
 
 /// <summary>
-/// Publishes route files to the storage and rolls back. The files are checked first, with the same
-/// checks and settings as in the running gateway.
+/// Publishes route files to the storage, rolls back and saves backups. The files are checked first, with the
+/// same checks and settings as in the running gateway.
 /// </summary>
 public static class RouteCommands
 {
     public const string Publish = "publish-routes";
     public const string Use = "use-routes";
     public const string List = "list-routes";
+    public const string Save = "backup-routes";
 
-    public static bool Has(string[] args) => args is [Publish or Use or List, ..];
+    public static bool Has(string[] args) => args is [Publish or Use or List or Save, ..];
 
     /// <returns>The exit code: 0 when it worked.</returns>
     public static int Run(string[] args, StoredRoutes? routes, IConfiguration configuration, ConfigChecks checks, TextWriter output)
@@ -35,27 +36,73 @@ public static class RouteCommands
                     ShowVersions(routes.Store, output);
                     return 0;
 
-                case (Publish, [var folder, ..]) when words.Length <= 2:
-                    return Report(publisher.Publish(RouteStore.ReadFiles(folder), words.ElementAtOrDefault(1), who), routes, output);
+                case (Publish, [var source, ..]) when words.Length <= 2:
+                    var (files, note) = FilesIn(source);
+                    return Report(publisher.Publish(files, words.ElementAtOrDefault(1) ?? note, who), routes, output);
 
                 case (Use, [var text]) when RouteStore.ParseName(text) is { } version:
                     return Report(publisher.Use(version, who), routes, output);
 
+                case (Save, [var file]):
+                    return SaveBackup(routes.Store, routes.Store.Current(), file, output);
+
+                case (Save, [var file, var text]) when RouteStore.ParseName(text) is { } version:
+                    return SaveBackup(routes.Store, version, file, output);
+
                 default:
                     output.WriteLine($"""
                         Use one of these:
-                          {Publish} <folder with {string.Join(", ", RouteFiles.AllNames)}> ["<note>"]
+                          {Publish} <folder with {string.Join(", ", RouteFiles.AllNames)}, or a backup file> ["<note>"]
                           {Use} <version>
                           {List}
+                          {Save} <new file> [<version>]
                         """);
                     return 1;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         {
             output.WriteLine(ex.Message);
             return 1;
         }
+    }
+
+    private static (IReadOnlyDictionary<string, byte[]> Files, string? Note) FilesIn(string source)
+    {
+        if (!File.Exists(source))
+        {
+            return (RouteStore.ReadFiles(source), null);
+        }
+
+        var backup = Backup.Read(File.ReadAllBytes(source));
+        return (backup.Files, $"From the backup of version {backup.Version}");
+    }
+
+    private static int SaveBackup(RouteStore store, string? version, string file, TextWriter output)
+    {
+        if (version is null)
+        {
+            output.WriteLine("Nothing is published yet.");
+            return 1;
+        }
+
+        var backup = Backup.Of(version, store.Read(version), DateTimeOffset.UtcNow);
+        using (var stream = new FileStream(file, FileMode.CreateNew))
+        {
+            stream.Write(backup.ToJson());
+        }
+
+        output.WriteLine($"Version {version} is saved in {file}.");
+        if (backup.Removed.Count > 0)
+        {
+            output.WriteLine("These values aren't in it, because they may be secrets:");
+            foreach (var place in backup.Removed)
+            {
+                output.WriteLine($"- {place}");
+            }
+        }
+
+        return 0;
     }
 
     private static int Report(PublishResult result, StoredRoutes routes, TextWriter output)

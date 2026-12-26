@@ -4,8 +4,8 @@ using System.Text.Json;
 namespace Zion.AppGateway;
 
 /// <summary>
-/// The part of the admin page that changes something: it hands out the files, checks changed ones and
-/// publishes them as a new version. The admin key was checked before, see <see cref="AdminPage"/>.
+/// The part of the admin page that changes something: it hands out the files, reads backups, checks changed
+/// files and publishes them as a new version. The admin key was checked before, see <see cref="AdminPage"/>.
 /// </summary>
 public static class AdminEditing
 {
@@ -14,7 +14,7 @@ public static class AdminEditing
     private static readonly (int, string) WrongForm = (StatusCodes.Status400BadRequest, "The request has the wrong form.");
 
     public static bool Handles(string method, string path) =>
-        HttpMethods.IsGet(method) ? path == "files" : HttpMethods.IsPost(method) && path is "check" or "versions" or "use";
+        HttpMethods.IsGet(method) ? path == "files" : HttpMethods.IsPost(method) && path is "check" or "versions" or "use" or "backup";
 
     public static async Task<IResult> AnswerAsync(HttpContext context, AdminAccess access, string path)
     {
@@ -39,16 +39,36 @@ public static class AdminEditing
             return AdminPage.Error((StatusCodes.Status413PayloadTooLarge, "The files are too large."));
         }
 
+        if (path == "backup")
+        {
+            return await BackupAsync(context);
+        }
+
         try
         {
             using var body = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
             return Read(body.RootElement, path) is not { } request
                 ? AdminPage.Error(WrongForm)
-                : await AdminPage.FromStorageAsync(Work(request, path, publisher!, access.Who(context), Logger(context)));
+                : await AdminPage.FromStorageAsync(Work(request, path, publisher!, access.Who(context), AdminPage.Logger(context)));
         }
         catch (JsonException)
         {
             return AdminPage.Error(WrongForm);
+        }
+    }
+
+    /// <summary>Only checks the backup and gives it back. The page puts its files into the draft.</summary>
+    private static async Task<IResult> BackupAsync(HttpContext context)
+    {
+        using var body = new MemoryStream();
+        await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+        try
+        {
+            return Results.Bytes(Backup.Read(body.ToArray()).ToJson(), "application/json");
+        }
+        catch (FormatException ex)
+        {
+            return AdminPage.Error((StatusCodes.Status400BadRequest, ex.Message));
         }
     }
 
@@ -100,9 +120,6 @@ public static class AdminEditing
         log(result.Version);
         return Results.Json(new { result.Version });
     }
-
-    private static ILogger Logger(HttpContext context) =>
-        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Config");
 
     /// <summary>Some editors put a byte order mark in front, which isn't part of the text.</summary>
     private static IResult FilesOf((string? Version, IReadOnlyDictionary<string, byte[]> Files) start) => Results.Json(new

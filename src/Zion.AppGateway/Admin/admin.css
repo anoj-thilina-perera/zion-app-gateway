@@ -150,6 +150,7 @@ legend { color: var(--muted); padding: 0 4px; }
 .older { margin-top: 12px; }
 .toolbar + .muted { margin-bottom: 10px; }
 .toolbar > label:not(.check) { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.restore-files { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 @media (max-width: 800px) {
   .layout { flex-direction: column; }
   .sidebar {

@@ -12,6 +12,7 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 - Services and routes can be changed on the page: check them, publish them as a new version, and go back to an older one.
 - A list of the most recent requests, with filters, shows why a call failed. Queries, headers and IP addresses are never kept.
+- Backups: download a published version as one file, and restore all of it or single files, with a preview of every changed line. Values that may be secrets are left out. The commands `backup-routes` and `publish-routes` do the same.
 - An audit log shows who published or chose a version, when, and what is different. It's in the folder of the versions.
 - An admin key can have a name in the settings, such as `Gateway__AdminKeys__anna`, which the audit log shows.
 - Editing needs a host name for the page (`Gateway:AdminHost`) and a folder for the versions (`Gateway:RoutesFolder`).
