@@ -11,6 +11,7 @@ public sealed class AdminData(
     IConfiguration configuration,
     IHostEnvironment environment,
     TokenAuth tokenAuth,
+    AdminAccess access,
     CheckedConfigProvider provider,
     RedirectEndpoints redirects,
     ApiClients clients,
@@ -153,13 +154,17 @@ public sealed class AdminData(
     }
 
     /// <summary>An address to open in a browser, or null when the route has none, such as one for POST only.</summary>
-    private static string? UrlOf(RouteConfig route)
+    private string? UrlOf(RouteConfig route)
     {
         var path = RouteConventions.GetPrefix(route) is { } prefix ? prefix + "/" : route.Match.Path;
         var host = route.Match.Hosts?.FirstOrDefault();
         var opensInBrowser = path is not null && !path.Contains('{') && host?.Contains('*') != true
             && (route.Match.Methods is not { Count: > 0 } methods || methods.Contains("GET", StringComparer.OrdinalIgnoreCase));
-        return !opensInBrowser ? null : host is null ? path : $"//{host}{path}";
+        // The page's own host name has no routes, and nothing says which other host names the gateway has.
+        return !opensInBrowser ? null
+            : host is not null ? $"//{host}{path}"
+            : access.Host is null ? path
+            : null;
     }
 
     private static double? Milliseconds(TimeSpan? duration) => duration is { } value ? Math.Round(value.TotalMilliseconds, 1) : null;

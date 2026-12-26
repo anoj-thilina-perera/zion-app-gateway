@@ -12,6 +12,9 @@ public static class AdminPage
 
     private const string VersionPath = "versions/";
 
+    /// <summary>Exact paths, because a route for every path would get one such as "/healthz//".</summary>
+    private static readonly string[] AlsoOnAdminHost = ["/gateway/status", "/gateway/status/", "/healthz", "/healthz/"];
+
     /// <summary>A network share that hangs would otherwise block the page.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
@@ -21,6 +24,36 @@ public static class AdminPage
         ["admin.css"] = ("text/css", Read("admin.css")),
         ["admin.js"] = ("text/javascript", Read("admin.js")),
     };
+
+    /// <summary>
+    /// With Gateway:AdminHost, that host name has only the page, the status page and the health check.
+    /// This runs before a route is picked, so not even a route for every path is reachable there.
+    /// </summary>
+    public static void Reserve(WebApplication app, AdminAccess access)
+    {
+        if (access.Host is null)
+        {
+            return;
+        }
+
+        app.Use(async (context, next) =>
+        {
+            var path = context.Request.Path;
+            if (!access.IsAdminHost(context) || path.StartsWithSegments(Path)
+                || AlsoOnAdminHost.Contains(path.Value, StringComparer.OrdinalIgnoreCase))
+            {
+                await next();
+            }
+            else if (path == "/")
+            {
+                context.Response.Redirect(Path);
+            }
+            else
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+            }
+        });
+    }
 
     public static void Map(WebApplication app, AdminAccess access)
     {
@@ -38,9 +71,9 @@ public static class AdminPage
     private static async Task<IResult> ResultAsync(HttpContext context, AdminAccess access)
     {
         var refusal = access.Refusal(context);
-        if (!access.IsOn)
+        if (refusal is { Status: StatusCodes.Status404NotFound })
         {
-            return Error(refusal!.Value);
+            return Error(refusal.Value);
         }
 
         var path = context.GetRouteValue("rest") as string ?? "";

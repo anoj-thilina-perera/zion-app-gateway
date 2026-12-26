@@ -62,6 +62,7 @@ builder.Services.AddCors();
 builder.Services.AddSingleton<CorsRules>();
 builder.Services.AddSingleton<ICorsPolicyProvider>(sp => sp.GetRequiredService<CorsRules>());
 builder.Services.AddSingleton<MockResponses>();
+builder.Services.AddSingleton(adminAccess);
 builder.Services.AddSingleton<AdminData>();
 
 // Copies live in the memory of this instance, at most 100 MB together (ASP.NET Core's default).
@@ -192,6 +193,9 @@ app.Use(async (context, next) =>
         TrafficRecorder.Record(context, traffic, elapsed);
     }
 });
+
+// Inside the log and before a route is picked, so the admin page's own host name never reaches a route.
+AdminPage.Reserve(app, adminAccess);
 
 // Routing runs inside the log, so a request that fails while its route is picked is logged too.
 app.UseRouting();

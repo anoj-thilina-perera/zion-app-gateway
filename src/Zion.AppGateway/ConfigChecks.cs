@@ -59,6 +59,7 @@ public sealed class ConfigChecks(
         // The filters add the environment or the host name, so YARP's checks and the ones for
         // paths look at the filtered routes. A route that already has a problem skips them.
         var problems = GatewaySettingProblems(configuration).ToList();
+        var adminHost = configuration[AdminAccess.HostSetting];
         var clusters = config.Clusters.ToDictionary(c => c.ClusterId, StringComparer.OrdinalIgnoreCase);
         foreach (var cluster in config.Clusters)
         {
@@ -75,7 +76,7 @@ public sealed class ConfigChecks(
         foreach (var route in config.Routes)
         {
             var id = route.RouteId;
-            if (Passes(RouteProblems(section.GetSection($"Routes:{id}"), route, clusters), problems)
+            if (Passes(RouteProblems(section.GetSection($"Routes:{id}"), route, clusters, adminHost), problems)
                 && Filtered(route, (filter, item) => filter.ConfigureRouteAsync(item, clusters.GetValueOrDefault(route.ClusterId ?? ""), default), problems) is { } filtered)
             {
                 routes.Add(filtered);
@@ -212,11 +213,16 @@ public sealed class ConfigChecks(
 
     private static IEnumerable<string> GatewaySettingProblems(IConfiguration configuration)
     {
+        var adminHost = configuration[AdminAccess.HostSetting];
         foreach (var child in configuration.GetSection("Gateway:Hosts").GetChildren())
         {
             if (!string.IsNullOrWhiteSpace(child.Value) && !IsHost(child.Value, allowWildcard: false))
             {
                 yield return $"Gateway:Hosts:{child.Key} is '{child.Value}'. Use only the host name, without https:// or a path.";
+            }
+            else if (adminHost is not null && SameHost(child.Value, adminHost))
+            {
+                yield return $"Gateway:Hosts:{child.Key} is '{child.Value}', but Gateway:AdminHost keeps that name for the admin page.";
             }
         }
 
@@ -360,7 +366,7 @@ public sealed class ConfigChecks(
     }
 
     private static IEnumerable<string> RouteProblems(
-        IConfigurationSection section, RouteConfig route, Dictionary<string, ClusterConfig> clusters)
+        IConfigurationSection section, RouteConfig route, Dictionary<string, ClusterConfig> clusters, string? adminHost)
     {
         var what = $"Route '{route.RouteId}'";
         foreach (var problem in SettingProblems(section, typeof(RouteConfig)))
@@ -407,6 +413,10 @@ public sealed class ConfigChecks(
             if (!IsHost(host, allowWildcard: true))
             {
                 yield return $"{what}: '{host}' is not a host name. Leave out https:// and the path.";
+            }
+            else if (adminHost is not null && SameHost(host, adminHost))
+            {
+                yield return $"{what}: '{host}' is only for the admin page (Gateway:AdminHost).";
             }
         }
 
@@ -504,6 +514,11 @@ public sealed class ConfigChecks(
             }
         }
     }
+
+    private static bool SameHost(string? a, string? b) =>
+        HostName(a) is { Length: > 0 } first && HostName(b) is { Length: > 0 } second && first.Equals(second, StringComparison.OrdinalIgnoreCase);
+
+    private static string HostName(string? value) => Regex.Replace((value ?? "").Trim(), @":(\d{1,5}|\*)\z", "");
 
     private static bool IsHost(string value, bool allowWildcard)
     {

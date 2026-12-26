@@ -16,9 +16,9 @@ The goal is a free alternative to Azure Application Gateway, API Management and 
 - **Base href:** each UI's base href includes the environment: `/dev/shop/app/` in dev, `/qa/shop/app/` in QA and `/shop/app/` in production. If your pipeline promotes one build to every environment, it has to rewrite `<base href>` in `index.html` at deploy time.
 - **Shared origin:** dev and QA are on the same origin, so in the same browser they share **localStorage**, cookies that JavaScript sets on `/`, and cookies whose name starts with `__Host-`. Other cookies set by the backends are kept apart (see [How it behaves](#how-it-behaves)). Use a separate browser profile for each environment.
 
-- **The admin page:** an app behind the gateway is on the same address as the [admin page](#admin-page), so a hijacked app could imitate it and ask for the key.
+- **The admin page:** an app behind the gateway is on the same address as the [admin page](#admin-page). See [Its own host name](#its-own-host-name).
 
-Host mode removes these limits. There, open the admin page on a host name that no app uses, such as the `azurewebsites.net` one. To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The services and routes don't change.
+Host mode removes these limits. To keep the admin page on its own host name, see [Its own host name](#its-own-host-name). To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The services and routes don't change.
 
 ## Routes
 
@@ -304,6 +304,7 @@ It refuses:
 - settings for [several backends](#several-backends) that wouldn't work: `SessionAffinity` or `HealthCheck` without `Enabled`, a health check path without a leading `/`, two clusters with the same `AffinityKeyName`, or a name that can't be a cookie name
 - a timeout or interval of a day or more, such as `"15"`, which .NET reads as 15 days. Write `"00:00:15"`
 - a `Gateway:Hosts` value that isn't a plain host name
+- a `Gateway:Hosts` entry or a route with the [admin page's own host name](#its-own-host-name), also with a port
 - a redirect target host that isn't on [the redirect host list](#redirect-rules), a rule that leads back to itself, a rule with the same path as a route, or a status other than 302, 301, 307 or 308
 - an [API client](#api-keys) without a key, with a key instead of its hash, or with the same key as another client, a limit that isn't a whole number above 0, or a route in `Routes` that doesn't exist or needs no key
 - an origin with a path or a last `/`, `*` together with `Credentials` or other origins, a route that names a rule that doesn't exist, a rule that no route uses, or the YARP setting `CorsPolicy`
@@ -367,6 +368,23 @@ In Development it's open. Elsewhere it's off until you add a key:
 - **To take a key away,** remove its hash from the app settings. That restarts the gateway.
 - **Requests, health and client counts** are those of one gateway instance since its start. With several instances, the numbers can change between two reloads.
 - **What it never shows:** the API keys of clients or their hashes. The files of a published version do contain the hashes, which don't reveal the keys.
+
+### Its own host name
+
+In path mode the apps behind the gateway are on the same address as the page, so a hijacked app could imitate it and ask for the key. `Gateway:AdminHost` gives the page a host name of its own.
+
+- **On the admin host,** `/gateway/admin` works as before, and so do `/gateway/status` and `/healthz`. `/` sends you to `/gateway/admin`. Every other path gives 404 and never reaches a route, a redirect rule, a mock or a backend, even with a route for every path. That's also so while the page is off.
+- **On every other host,** `/gateway/admin` gives 404 with `{"error":"The admin page isn't on this host name."}`, even with the right key, and never reaches a backend. The answer doesn't name the admin host. Other paths work as before.
+- **A wrong value** stops the start, and so does a `Gateway:Hosts` entry or a route with the same name. Use only the host name, without `https://`, a port or a path.
+- **The "Open" links** on the page are there only for routes with a host name of their own, such as all routes in host mode.
+
+To set it up on App Service:
+
+1. Give the app a second host name for the admin page, for example the `azurewebsites.net` name while the apps use a custom domain.
+2. Set the app setting: `az webapp config appsettings set -g <group> -n <app> --settings Gateway__AdminHost=<host name>`
+3. Open `https://<host name>/`.
+
+The app needs at least two host names. The Free plan (F1) has only one, so don't set it there, because then the apps would have no address left. A wrong name locks you out of the page, and removing the setting brings it back.
 
 ## Monitoring
 

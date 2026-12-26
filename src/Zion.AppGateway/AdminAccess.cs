@@ -11,6 +11,7 @@ namespace Zion.AppGateway;
 public sealed class AdminAccess
 {
     public const string KeysSetting = "Gateway:AdminKeys";
+    public const string HostSetting = "Gateway:AdminHost";
     public const string KeyHeader = "X-Admin-Key";
 
     private static readonly Regex Hash = new(@"^[0-9A-Fa-f]{64}\z");
@@ -18,13 +19,17 @@ public sealed class AdminAccess
     private readonly HashSet<string> _hashes;
     private readonly bool _isDevelopment;
 
-    private AdminAccess(HashSet<string> hashes, bool isDevelopment)
+    private AdminAccess(HashSet<string> hashes, bool isDevelopment, string? host)
     {
         _hashes = hashes;
         _isDevelopment = isDevelopment;
+        Host = host;
     }
 
     public bool IsOn => _isDevelopment || _hashes.Count > 0;
+
+    /// <summary>The only host name that has the admin page, or null when every host name has it.</summary>
+    public string? Host { get; }
 
     /// <exception cref="InvalidOperationException">A key isn't written as a hash.</exception>
     public static AdminAccess From(IConfiguration configuration, IHostEnvironment environment)
@@ -44,8 +49,17 @@ public sealed class AdminAccess
                 : throw new InvalidOperationException($"{KeysSetting}:{key.Key} is not a hash. Add the hash that 'new-key' prints, never the key itself."));
         }
 
-        return new AdminAccess(hashes, environment.IsDevelopment());
+        var host = configuration[HostSetting]?.Trim() is { Length: > 0 } setting ? setting : null;
+        if (host is not null && Uri.CheckHostName(host) == UriHostNameType.Unknown)
+        {
+            throw new InvalidOperationException($"{HostSetting} is '{host}'. Use only the host name, without https://, a port or a path.");
+        }
+
+        return new AdminAccess(hashes, environment.IsDevelopment(), host);
     }
+
+    public bool IsAdminHost(HttpContext context) =>
+        Host is not null && string.Equals(context.Request.Host.Host, Host, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Why this request may not see the gateway's data, or null when it may.</summary>
     public (int Status, string Error)? Refusal(HttpContext context)
@@ -53,6 +67,11 @@ public sealed class AdminAccess
         if (!IsOn)
         {
             return (StatusCodes.Status404NotFound, $"The admin page is off. To turn it on, add the hash of an admin key to {KeysSetting}.");
+        }
+
+        if (Host is not null && !IsAdminHost(context))
+        {
+            return (StatusCodes.Status404NotFound, "The admin page isn't on this host name.");
         }
 
         if (_hashes.Count == 0)

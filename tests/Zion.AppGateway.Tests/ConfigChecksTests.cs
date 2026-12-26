@@ -134,8 +134,19 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     }
 
     [Theory]
-    [InlineData(
-        "Clusters:dev-shop-api:Destinations:d1:Address", null,
+    [InlineData("Gateway:Hosts:dev", "admin.example.com", "admin.example.com", "Gateway:Hosts:dev is 'admin.example.com', but Gateway:AdminHost keeps that name for the admin page.")]
+    [InlineData("Gateway:Hosts:dev", "ADMIN.example.com:8443", "admin.example.com", "Gateway:Hosts:dev is 'ADMIN.example.com:8443', but Gateway:AdminHost keeps that name for the admin page.")]
+    [InlineData("Routes:dev-shop-api:Match:Hosts:0", "admin.example.com", "admin.example.com", "Route 'dev-shop-api': 'admin.example.com' is only for the admin page (Gateway:AdminHost).")]
+    [InlineData("Routes:dev-shop-api:Match:Hosts:0", "admin.example.com:8443", "admin.example.com", "Route 'dev-shop-api': 'admin.example.com:8443' is only for the admin page (Gateway:AdminHost).")]
+    public void Admin_host_name_is_refused_for_other_hosts_and_routes(string key, string value, string adminHost, string expected)
+    {
+        var result = Check(("Gateway:AdminHost", adminHost), (key, value));
+
+        Assert.Equal([expected], result.Problems);
+    }
+
+    [Theory]
+    [InlineData("Clusters:dev-shop-api:Destinations:d1:Address", null,
         "Clusters:dev-shop-api:LoadBalancingPolicy", "RoundRobin",
         "Cluster 'dev-shop-api' has no backends. Add one under Destinations.")]
     [InlineData(
