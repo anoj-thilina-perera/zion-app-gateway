@@ -7,6 +7,7 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 **Routing**
 
 - A service or route can be turned off with `"Disabled"`, in dev, QA or both. It then answers 503, and its backends get no requests.
+- A transform can name a secret, such as `{secret:ShopKey}`, instead of holding it. The value comes from the app setting `Secrets__ShopKey`.
 
 **Admin page**
 

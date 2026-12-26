@@ -88,6 +88,13 @@ public static class SecretValues
             return false;
         }
 
+        // A reference holds no secret, but there may be one next to it.
+        text = SecretReferences.WithoutReferences(text);
+        if (text.Trim() is "" or "Bearer" or "Basic")
+        {
+            return false;
+        }
+
         return text == Placeholder
             || HasSecretName(name)
             || (Uri.TryCreate(text, UriKind.Absolute, out var address) && address.UserInfo.Length > 0)

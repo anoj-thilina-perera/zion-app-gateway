@@ -74,7 +74,13 @@ public static class RouteFiles
                 continue;
             }
 
-            loaded.Add((name, AsConfiguration(fileValues)));
+            var file = AsConfiguration(fileValues);
+            if (file.GetSection(SecretReferences.Section).Exists())
+            {
+                problems.Add($"{name} has a section '{SecretReferences.Section}'. Secrets don't belong in a route file. Add them as app settings, such as {SecretReferences.Section}__ShopKey.");
+            }
+
+            loaded.Add((name, file));
             foreach (var (key, value) in fileValues)
             {
                 values[key] = value;

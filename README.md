@@ -162,6 +162,22 @@ Write the route and its cluster in `routes.dev.json` and `routes.qa.json` instea
 - A new route can use a cluster that comes from `services.json`, for example `dev-orders-api`.
 - Redirect rules, API clients, CORS rules and mock responses are in the route files too.
 
+### Secrets in a route
+
+Some backends want a key with every request. Name the key in the route file instead of writing it there:
+
+```json
+"Transforms": [ { "RequestHeader": "X-Backend-Key", "Set": "{secret:ShopKey}" } ]
+```
+
+Then add the real value as the app setting `Secrets__ShopKey`. On App Service, it can be a [reference to a Key Vault](#with-bicep).
+
+- **Where it works:** in `Set` and `Append` of a transform, also inside a text, such as `Bearer {secret:ShopKey}`. Anywhere else it's refused.
+- **Names** have only letters, digits and single `_`. The name of the route doesn't matter, so it may have a dash.
+- **When a value is missing,** or App Service can't read it from the Key Vault, the gateway refuses the configuration and says which secret it is. At startup that means it doesn't start.
+- **The admin page, versions and backups** show only the name of the secret.
+- **Who can use a secret:** anyone who may publish routes can send any of these secrets to any allowed backend. `Gateway:AllowedBackends` limits where they can go.
+
 ## Several backends
 
 A service can have several backends, and the gateway spreads the requests over them. A list in `services.json` is enough for that. For health checks and sticky sessions, write its [route and cluster in the route files](#routes-that-need-more) instead. Only `Destinations` is required:
@@ -449,7 +465,7 @@ A backup is one JSON file with a published version: `services.json` and both rou
 - **To save one,** choose "Download backup" in the view "Versions", or run [`backup-routes`](#change-routes-without-a-deployment). It needs published versions (`Gateway:RoutesFolder`).
 - **To restore it on the page,** open the view "Changes" and choose the file. You see which files are different and pick the ones you want. They go into your draft, where you look at every changed line, check them and publish them as a new version. It needs what [editing](#edit-on-the-page) needs.
 - **To restore it without the page,** run `publish-routes <backup file>`. That works on the Free plan (F1) too.
-- **Values that may be secrets aren't in it:** passwords, tokens and keys, for example a key that a transform adds for a backend. The backup says where they were, and the gateway refuses the files until you type them again. If you keep such a value in an app setting instead, such as `ReverseProxy__Routes__shopPricesDev__Transforms__0__Set`, it's never in the files and nothing is missing. On App Service that works only for a route without a dash in its name.
+- **Values that may be secrets aren't in it:** passwords, tokens and keys, for example a key that a transform adds for a backend. The backup says where they were, and the gateway refuses the files until you type them again. To have nothing missing, [name the secret](#secrets-in-a-route) in the route instead of writing it there.
 - **What it can't recognize:** a secret under a harmless name, such as a short password in a mock response. Treat a backup like your configuration, and don't put it in a public place.
 - **What isn't in it:** app settings, such as the admin keys and `Gateway:AllowedBackends`, older versions, and the audit log. The hashes of API keys are in it, so the clients' keys work after a restore.
 - **Who did it:** a download is in the gateway's log. A restore is a new version, so it's in the audit log, and its note names the backup.
@@ -508,7 +524,7 @@ The resource group has to exist. The template makes only the app. Deploy the cod
 - **Every deployment replaces all app settings.** Put all of them in `settings`, or the app loses the ones that are missing. That includes the host names that `deploy.ps1` sets.
 - **Costs:** a new B1 plan costs money, also while nobody uses it. F1 is free but only for a trial, see [The Free tier](#the-free-tier).
 - **To use your own plan,** set `planId` to its resource ID. Set `alwaysOn` to `false` when it's a Free or Shared plan.
-- **Secrets** belong in a Key Vault: set `keyVaultName` to a vault in the same resource group, and write `@Microsoft.KeyVault(SecretUri=<address of the secret>)` as the value of a setting. The app gets the right to read the secrets of this vault. The vault has to use Azure role-based access control, and you need the right to assign roles in it. The new right can take a few minutes. If the portal still can't read a secret after that, restart the app.
+- **Secrets** belong in a Key Vault: set `keyVaultName` to a vault in the same resource group, and write `@Microsoft.KeyVault(SecretUri=<address of the secret>)` as the value of a setting, such as `Secrets__ShopKey` for a [secret in a route](#secrets-in-a-route). The app gets the right to read the secrets of this vault. The vault has to use Azure role-based access control, and you need the right to assign roles in it. The new right can take a few minutes. If the portal still can't read a secret after that, restart the app.
 
 ## Run it in Docker
 

@@ -58,7 +58,7 @@ public sealed class ConfigChecks(
 
         // The filters add the environment or the host name, so YARP's checks and the ones for
         // paths look at the filtered routes. A route that already has a problem skips them.
-        List<string> problems = [.. GatewaySettingProblems(configuration), .. RemovedValueProblems(configuration)];
+        List<string> problems = [.. GatewaySettingProblems(configuration), .. RemovedValueProblems(configuration), .. SecretReferences.Problems(configuration)];
         var adminHost = configuration[AdminAccess.HostSetting];
         var clusters = config.Clusters.ToDictionary(c => c.ClusterId, StringComparer.OrdinalIgnoreCase);
         foreach (var cluster in config.Clusters)
@@ -142,7 +142,9 @@ public sealed class ConfigChecks(
             problems.AddRange(MockChecks.Problems(mocks, routes));
         }
 
-        return new CheckedConfig(config.Routes, config.Clusters, redirects, clients, corsRules, mocks, problems.Distinct().ToList());
+        // The checks above saw only the names of secrets, so no problem can show a value.
+        var usable = problems.Count == 0 ? config.Routes.Select(route => SecretReferences.Resolve(route, configuration)).ToList() : config.Routes;
+        return new CheckedConfig(usable, config.Clusters, redirects, clients, corsRules, mocks, problems.Distinct().ToList());
     }
 
     /// <summary>YARP's reader is internal, so a small throwaway container gives access to it.</summary>
