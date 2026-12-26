@@ -1,32 +1,6 @@
 {
   "ReverseProxy": {
-    "Routes": {
-      "dev-shop-app": {
-        "ClusterId": "dev-shop-app",
-        "Match": { "Path": "/shop/app/{**catch-all}" },
-        "Metadata": { "Environment": "dev", "RedirectBarePath": "true" }
-      },
-      "dev-shop-api": {
-        "ClusterId": "dev-shop-api",
-        "Match": { "Path": "/shop/api/{**catch-all}" },
-        "Metadata": { "Environment": "dev" }
-      },
-      "dev-billing-app": {
-        "ClusterId": "dev-billing-app",
-        "Match": { "Path": "/billing/app/{**catch-all}" },
-        "Metadata": { "Environment": "dev", "RedirectBarePath": "true" }
-      },
-      "dev-billing-api": {
-        "ClusterId": "dev-billing-api",
-        "Match": { "Path": "/billing/api/{**catch-all}" },
-        "Metadata": { "Environment": "dev" }
-      }
-    },
-    "Clusters": {
-      "dev-shop-app": { "Destinations": { "d1": { "Address": "https://shop-app-dev.example.com/" } } },
-      "dev-shop-api": { "Destinations": { "d1": { "Address": "https://shop-api-dev.example.com/" } } },
-      "dev-billing-app": { "Destinations": { "d1": { "Address": "https://billing-app-dev.example.com/" } } },
-      "dev-billing-api": { "Destinations": { "d1": { "Address": "https://billing-api-dev.example.com/" } } }
-    }
+    "Routes": {},
+    "Clusters": {}
   }
 }

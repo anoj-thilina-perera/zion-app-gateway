@@ -34,6 +34,12 @@ public static class RouteCommands
 
                 case (Publish, [var folder, ..]) when words.Length <= 2:
                     var files = RouteStore.ReadFiles(folder);
+                    if (routes.Loaded.Files.ContainsKey(ServiceList.FileName) && !files.ContainsKey(ServiceList.FileName))
+                    {
+                        output.WriteLine($"Nothing was changed, because {folder} has no {ServiceList.FileName}, so the routes of all services would be gone. If that is right, add one with \"Services\": {{}}.");
+                        return 1;
+                    }
+
                     if (!IsUsable(LoadedRoutes.Read(RoutesFrom.Deployment, null, files), routes, configuration, checks, output))
                     {
                         return 1;
@@ -49,7 +55,7 @@ public static class RouteCommands
                 default:
                     output.WriteLine($"""
                         Use one of these:
-                          {Publish} <folder with {string.Join(" and ", RouteFiles.Names)}> ["<note>"]
+                          {Publish} <folder with {string.Join(", ", RouteFiles.AllNames)}> ["<note>"]
                           {Use} <version>
                           {List}
                         """);

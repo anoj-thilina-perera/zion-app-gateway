@@ -5,7 +5,7 @@ using Yarp.ReverseProxy.Forwarder;
 namespace Zion.AppGateway;
 
 /// <summary>
-/// Dev and QA share one gateway. Routes in routes.dev.json / routes.qa.json use the production
+/// Dev and QA share one gateway. Routes in services.json and the route files use the production
 /// paths and carry Metadata "Environment" ("dev" or "qa"). This filter decides how a request
 /// picks its environment:
 /// <list type="bullet">

@@ -9,7 +9,7 @@ public sealed record RouteVersion(string Name, DateTimeOffset? Published, string
 /// <summary>
 /// Versions of the route files in a folder:
 /// <list type="bullet">
-/// <item>versions/0007/ holds one version of both route files. It never changes after it was published.</item>
+/// <item>versions/0007/ holds one version of the route files and the service list. It never changes after it was published.</item>
 /// <item>The file "current" names the version in use. To roll back, it names an older one.</item>
 /// </list>
 /// Both are written under another name first and then renamed, so a gateway never reads half a version.
@@ -46,12 +46,14 @@ public sealed class RouteStore(string folder)
         return IsName(name) ? name : throw new IOException($"{_current} must hold a version number such as 0007.");
     }
 
-    /// <summary>Both files of a version, read completely before anything is done with them.</summary>
+    /// <summary>All files of a version, read completely before anything is done with them.</summary>
     /// <exception cref="IOException">The version or one of its files is missing or can't be read.</exception>
     public IReadOnlyDictionary<string, byte[]> Read(string version) => ReadFiles(FolderOf(version));
 
     public static IReadOnlyDictionary<string, byte[]> ReadFiles(string folder) =>
-        RouteFiles.Names.ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(folder, name)));
+        RouteFiles.AllNames
+            .Where(name => RouteFiles.Names.Contains(name) || File.Exists(Path.Combine(folder, name)))
+            .ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(folder, name)));
 
     /// <summary>All versions, the newest first.</summary>
     public IReadOnlyList<RouteVersion> Versions() => Names().OrderByDescending(int.Parse).Select(About).ToList();

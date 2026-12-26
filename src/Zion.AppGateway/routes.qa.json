@@ -1,32 +1,6 @@
 {
   "ReverseProxy": {
-    "Routes": {
-      "qa-shop-app": {
-        "ClusterId": "qa-shop-app",
-        "Match": { "Path": "/shop/app/{**catch-all}" },
-        "Metadata": { "Environment": "qa", "RedirectBarePath": "true" }
-      },
-      "qa-shop-api": {
-        "ClusterId": "qa-shop-api",
-        "Match": { "Path": "/shop/api/{**catch-all}" },
-        "Metadata": { "Environment": "qa" }
-      },
-      "qa-billing-app": {
-        "ClusterId": "qa-billing-app",
-        "Match": { "Path": "/billing/app/{**catch-all}" },
-        "Metadata": { "Environment": "qa", "RedirectBarePath": "true" }
-      },
-      "qa-billing-api": {
-        "ClusterId": "qa-billing-api",
-        "Match": { "Path": "/billing/api/{**catch-all}" },
-        "Metadata": { "Environment": "qa" }
-      }
-    },
-    "Clusters": {
-      "qa-shop-app": { "Destinations": { "d1": { "Address": "https://shop-app-qa.example.com/" } } },
-      "qa-shop-api": { "Destinations": { "d1": { "Address": "https://shop-api-qa.example.com/" } } },
-      "qa-billing-app": { "Destinations": { "d1": { "Address": "https://billing-app-qa.example.com/" } } },
-      "qa-billing-api": { "Destinations": { "d1": { "Address": "https://billing-api-qa.example.com/" } } }
-    }
+    "Routes": {},
+    "Clusters": {}
   }
 }

@@ -1,0 +1,22 @@
+{
+  "Services": {
+    "shop-app": {
+      "Path":     "/shop/app",
+      "Backends": { "dev": "https://shop-app-dev.example.com/", "qa": "https://shop-app-qa.example.com/" },
+      "Metadata": { "RedirectBarePath": "true" }
+    },
+    "shop-api": {
+      "Path":     "/shop/api",
+      "Backends": { "dev": "https://shop-api-dev.example.com/", "qa": "https://shop-api-qa.example.com/" }
+    },
+    "billing-app": {
+      "Path":     "/billing/app",
+      "Backends": { "dev": "https://billing-app-dev.example.com/", "qa": "https://billing-app-qa.example.com/" },
+      "Metadata": { "RedirectBarePath": "true" }
+    },
+    "billing-api": {
+      "Path":     "/billing/api",
+      "Backends": { "dev": "https://billing-api-dev.example.com/", "qa": "https://billing-api-qa.example.com/" }
+    }
+  }
+}

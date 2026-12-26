@@ -8,12 +8,16 @@ using Microsoft.Extensions.FileProviders;
 namespace Zion.AppGateway;
 
 /// <summary>
-/// The route files dev and QA share. A broken file is reported by Problems instead of
-/// letting .NET silently empty its values.
+/// The files with the routes: services.json with the services that are the same in dev and QA, and one
+/// route file per environment for the rest. A broken file is reported by Problems instead of letting
+/// .NET silently empty its values.
 /// </summary>
 public static class RouteFiles
 {
+    /// <summary>These have to exist. The service list may be missing.</summary>
     public static readonly string[] Names = ["routes.dev.json", "routes.qa.json"];
+
+    public static readonly string[] AllNames = [ServiceList.FileName, .. Names];
 
     private static readonly (string Section, string What)[] MergedSections =
     [
@@ -36,7 +40,7 @@ public static class RouteFiles
             return builder.Add(stored);
         }
 
-        foreach (var name in Names)
+        foreach (var name in AllNames)
         {
             // When a changed file is broken, .NET empties its values and throws where nobody sees it.
             // The next change to the other file would then take all its routes offline. The check
@@ -44,7 +48,7 @@ public static class RouteFiles
             builder.Add(new RouteFileSource
             {
                 Path = name,
-                Optional = false,
+                Optional = !Names.Contains(name),
                 ReloadOnChange = true,
                 OnLoadException = context => context.Ignore = true,
             });
@@ -56,22 +60,24 @@ public static class RouteFiles
     public static IReadOnlyList<string> Problems(IFileProvider files) =>
         Load(name => files.GetFileInfo(name) is { Exists: true } file ? file.CreateReadStream() : null).Problems;
 
-    /// <summary>Reads both files into one set of values. The values are complete only without problems.</summary>
+    /// <summary>Reads all files into one set of values. The values are complete only without problems.</summary>
     /// <param name="open">Opens a file, or returns null when it's missing.</param>
     public static (IDictionary<string, string?> Values, IReadOnlyList<string> Problems) Load(Func<string, Stream?> open)
     {
         var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var problems = new List<string>();
         var loaded = new List<(string Name, IConfiguration Config)>();
-        foreach (var name in Names)
+        foreach (var name in AllNames)
         {
-            if (Read(open, name, problems) is { } file)
+            if (Read(open, name, problems) is not { } fileValues)
             {
-                loaded.Add((name, new ConfigurationRoot([file])));
-                foreach (var (key, value) in file.Values)
-                {
-                    values[key] = value;
-                }
+                continue;
+            }
+
+            loaded.Add((name, AsConfiguration(fileValues)));
+            foreach (var (key, value) in fileValues)
+            {
+                values[key] = value;
             }
         }
 
@@ -86,18 +92,30 @@ public static class RouteFiles
         return (values, problems);
     }
 
-    private static ParsedFile? Read(Func<string, Stream?> open, string name, List<string> problems)
+    private static IDictionary<string, string?>? Read(Func<string, Stream?> open, string name, List<string> problems)
     {
         try
         {
             using var stream = open(name);
-            if (stream is not null)
+            if (stream is null)
             {
-                return new ParsedFile(WithBodiesAsText(stream));
+                if (Names.Contains(name))
+                {
+                    problems.Add($"{name} is missing.");
+                }
+
+                return null;
             }
 
-            problems.Add($"{name} is missing.");
-            return null;
+            var values = new ParsedFile(WithBodiesAsText(stream)).Values;
+            if (name != ServiceList.FileName)
+            {
+                return values;
+            }
+
+            var services = ServiceList.Expand(AsConfiguration(values));
+            problems.AddRange(services.Problems);
+            return services.Values;
         }
         catch (FileNotFoundException)
         {
@@ -130,6 +148,9 @@ public static class RouteFiles
             return null;
         }
     }
+
+    private static IConfigurationRoot AsConfiguration(IDictionary<string, string?> values) =>
+        new ConfigurationBuilder().AddInMemoryCollection(values).Build();
 
     private static void MergeProblems(
         (string Name, IConfiguration Config) first, (string Name, IConfiguration Config) second, List<string> problems)
@@ -204,14 +225,9 @@ public static class RouteFiles
     private sealed class ParsedFile : JsonConfigurationProvider
     {
         public ParsedFile(Stream json)
-            : base(new JsonConfigurationSource { Optional = true }) => Load(json);
+            : base(new JsonConfigurationSource()) => Load(json);
 
         public IDictionary<string, string?> Values => Data;
-
-        // It was read already, and ConfigurationRoot would read it again.
-        public override void Load()
-        {
-        }
     }
 
     private sealed class RouteFileSource : JsonConfigurationSource
@@ -225,6 +241,13 @@ public static class RouteFiles
 
     private sealed class RouteFileProvider(RouteFileSource source) : JsonConfigurationProvider(source)
     {
-        public override void Load(Stream stream) => base.Load(WithBodiesAsText(stream));
+        public override void Load(Stream stream)
+        {
+            base.Load(WithBodiesAsText(stream));
+            if (Source.Path == ServiceList.FileName)
+            {
+                Data = ServiceList.Expand(AsConfiguration(Data)).Values;
+            }
+        }
     }
 }

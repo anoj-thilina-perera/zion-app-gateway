@@ -16,11 +16,11 @@ The goal is a free alternative to Azure Application Gateway, API Management and 
 - **Base href:** each UI's base href includes the environment: `/dev/shop/app/` in dev, `/qa/shop/app/` in QA and `/shop/app/` in production. If your pipeline promotes one build to every environment, it has to rewrite `<base href>` in `index.html` at deploy time.
 - **Shared origin:** dev and QA are on the same origin, so in the same browser they share **localStorage**, cookies that JavaScript sets on `/`, and cookies whose name starts with `__Host-`. Other cookies set by the backends are kept apart (see [How it behaves](#how-it-behaves)). Use a separate browser profile for each environment.
 
-Host mode removes both limits. To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The route files don't change.
+Host mode removes both limits. To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The services and routes don't change.
 
 ## Routes
 
-The route files contain two example products, `shop` and `billing`. Replace them with your own. In path mode, the gateway puts `/dev` or `/qa` in front of these paths.
+`src/Zion.AppGateway/services.json` contains two example products, `shop` and `billing`. Replace them with your own. In path mode, the gateway puts `/dev` or `/qa` in front of these paths.
 
 | Path | Dev backend | QA backend |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ The route files contain two example products, `shop` and `billing`. Replace them
 | `/billing/app/` | `billing-app-dev.example.com` | `billing-app-qa.example.com` |
 | `/billing/api/` | `billing-api-dev.example.com` | `billing-api-qa.example.com` |
 
-The routes are in `src/Zion.AppGateway/routes.dev.json` and `routes.qa.json`. `/healthz` returns the gateway's own status.
+The services are in `src/Zion.AppGateway/services.json`. Routes that need more are in `routes.dev.json` and `routes.qa.json`. `/healthz` returns the gateway's own status.
 
 ## How it behaves
 
@@ -80,7 +80,7 @@ dotnet run --project src/Zion.AppGateway
 # http://localhost:5080/dev/shop/app/  and  http://localhost:5080/qa/shop/app/
 ```
 
-The example backends don't exist, so the two app URLs return a 502 until you put your own addresses in the route files.
+The example backends don't exist, so the two app URLs return a 502 until you put your own addresses in `services.json`.
 
 To try host mode locally (Chrome and Edge send `*.localhost` to your own machine):
 
@@ -91,9 +91,44 @@ dotnet run --project src/Zion.AppGateway -- --Gateway:Hosts:dev=dev.localhost --
 
 To send one route to an API running on your machine, change that cluster's address to `http://localhost:<port>/` in your copy, and don't commit it. That works because `dotnet run` uses Development, which allows local addresses.
 
-## Add a route
+## Add a service
 
-Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Use the production path; the gateway adds the environment.
+Add it to `src/Zion.AppGateway/services.json`, once for both environments:
+
+```json
+{
+  "Services": {
+    "orders-api": {
+      "Path": "/orders/api",
+      "Backends": { "dev": "https://orders-api-dev.example.com/", "qa": "https://orders-api-qa.example.com/" }
+    }
+  }
+}
+```
+
+The gateway makes two routes from it, `dev-orders-api` and `qa-orders-api`, and two clusters with the same names. You need these names elsewhere, for example in the log or in the `Routes` of an [API client](#api-keys).
+
+- Use the production path, without a wildcard or a last `/`. The gateway adds the environment.
+- For a service that exists only in dev, leave out `qa`.
+- For several backends, write a list: `"qa": [ "https://<first>/", "https://<second>/" ]`. See [Several backends](#several-backends).
+- For a UI, add `"Metadata": { "RedirectBarePath": "true" }`. The next points are for `Metadata` too.
+- To forward the full path without stripping the prefix (for example a sign-in server under `/auth`), add `"KeepPrefix": "true"`.
+- To require an API key, add `"RequireApiKey": "true"`. See [API keys](#api-keys).
+- To require a token, add `"RequireToken": "true"`. See [Token checks (optional)](#token-checks-optional).
+- To allow a page on another address to call the service from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
+- To give a fixed answer instead of calling a backend, add `"Mock": "<name>"`. See [Mock responses](#mock-responses).
+- To keep a backend's answers in memory for a while, add `"CacheSeconds": "60"`. See [Response caching](#response-caching).
+- For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
+- Run `dotnet test` afterwards. It checks the files, and no test needs a change. The gateway refuses mistakes too. See [Configuration checks](#configuration-checks).
+
+### Routes that need more
+
+Write the route and its cluster in `routes.dev.json` and `routes.qa.json` instead when you need:
+
+- [traffic splitting](#traffic-splitting)
+- [health checks or sticky sessions](#several-backends), or another timeout than `Gateway:BackendTimeout`
+- a route for one call only, with an exact path or certain methods
+- one route shared by dev and QA
 
 ```json
 "Routes": {
@@ -108,22 +143,14 @@ Add a route and a cluster to **both** `routes.dev.json` and `routes.qa.json`. Us
 }
 ```
 
-- Use a different name in each file, for example `dev-orders-api` and `qa-orders-api`.
-- For a UI route, add `"RedirectBarePath": "true"` to `Metadata`.
-- To forward the full path without stripping the prefix (for example a sign-in server under `/auth`), add `"KeepPrefix": "true"`.
-- To require an API key on the route, add `"RequireApiKey": "true"`. See [API keys](#api-keys).
-- To allow a page on another address to call the route from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
-- To give a fixed answer instead of calling a backend, add `"Mock": "<name>"`. See [Mock responses](#mock-responses).
-- To keep a backend's answers in memory for a while, add `"CacheSeconds": "60"` to `Metadata`. See [Response caching](#response-caching).
-- To send part of the traffic of the route to another cluster, add `"SplitCluster": "<cluster>"` and `"SplitPercent": "10"` to `Metadata`. See [Traffic splitting](#traffic-splitting).
+- Use a different name in each file, and don't use the names that come from `services.json`.
 - For one route shared by dev and QA, leave out `"Environment"`. The route then matches its path exactly as written.
-- For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
-- Update `ProductionPrefixes` in the tests, then run `dotnet test`. The tests also expect each address to contain `-dev.` or `-qa.`, so change that check if your host names look different.
-- A mistake is refused before the gateway uses it. See [Configuration checks](#configuration-checks).
+- A new route can use a cluster that comes from `services.json`, for example `dev-orders-api`.
+- Redirect rules, API clients, CORS rules and mock responses are in the route files too.
 
 ## Several backends
 
-A cluster can have several backends, and the gateway spreads the requests over them. Only `Destinations` is required:
+A service can have several backends, and the gateway spreads the requests over them. A list in `services.json` is enough for that. For health checks and sticky sessions, write its [route and cluster in the route files](#routes-that-need-more) instead. Only `Destinations` is required:
 
 ```json
 "Clusters": {
@@ -151,7 +178,7 @@ A cluster can have several backends, and the gateway spreads the requests over t
 
 ## Traffic splitting
 
-A route can send part of its traffic to a second cluster, so you can try a new version with a few users first. Add the new cluster to `Clusters` and two settings to the route:
+A route can send part of its traffic to a second cluster, so you can try a new version with a few users first. This needs the [route files](#routes-that-need-more). Add the new cluster to `Clusters` and two settings to the route:
 
 ```json
 "dev-orders-api": {
@@ -247,28 +274,30 @@ The gateway can keep an answer in memory for a while and give it to later reques
 - **What is never kept:** answers with `Set-Cookie`, with `Cache-Control: no-store`, `no-cache`, `private` or `max-age=0`, or with a `Vary` that names any other header, and event streams. Requests with `Range`, `Upgrade` or a body also go straight to the backend.
 - **Cookies:** in path mode dev and QA share one address, so a browser may send the cookies of another app, and then the cache isn't used. If the answers don't depend on who is signed in, add `"CacheIgnoreCookies": "true"`.
 - **How to see it:** a copy has an `Age` header with its age in seconds, and its log line ends with `[cache]`.
-- **When it is emptied:** at a restart, and with every change of the route files that is used. You can't clear it by hand.
+- **When it is emptied:** at a restart, and with every change of the routes that is used. You can't clear it by hand.
 - **One call only:** add a route with its exact path, as in the example. The rest of the API stays as it is.
 - **Limits:** it can't be used together with `RequireToken` or `RequireApiKey`. Each gateway instance has its own copies. When a copy gets too old, several requests can reach the backend at the same moment. A copy also hides that a backend is down until it is too old.
 
 ## Configuration checks
 
-The gateway checks all routes and clusters before it uses them.
+The gateway checks `services.json` and the route files before it uses them.
 
 - **Without a deployment:** routes can also come from [published versions in a folder](#change-routes-without-a-deployment).
 - **At startup,** a mistake stops the gateway, and the log lists every problem.
-- **While it runs,** it watches both route files. A good change is used without a restart, usually within a second. A bad one is refused, and the gateway keeps the last good configuration. The log says why, and `/gateway/status` shows that a change was refused. The reasons are on that page only in Development.
-- **Both files count as one configuration.** While one is broken, changes in the other wait too.
+- **While it runs,** it watches `services.json` and both route files. A good change is used without a restart, usually within a second. A bad one is refused, and the gateway keeps the last good configuration. The log says why, and `/gateway/status` shows that a change was refused. The reasons are on that page only in Development.
+- **The files count as one configuration.** While one is broken, changes in the others wait too.
 - **A change that removes every route of an environment** is refused, because it's usually an accident, such as a deleted file. If you mean it, leave the file in place without routes and restart the gateway.
 
 It refuses:
 
-- files that are missing or not valid JSON
+- files that are missing or not valid JSON. Only `services.json` may be missing, but not after the gateway has used one
+- a service without a path or an address, with an environment other than `dev` and `qa`, or with a setting that belongs in the route files
 - two routes with the same path, unless their host, method, order, headers or query differ
 - a route whose cluster doesn't exist, and a cluster without backends
 - a backend address that isn't a full http or https address, or isn't [allowed](#allowed-backends)
 - a path without a leading `/`, with `*` as a wildcard, or with a catch-all that isn't named `{**catch-all}`
 - a misspelt setting. For example, `RequiresToken` instead of `RequireToken` would leave the route open
+- a text where a list or an object belongs. For example, `"Methods": "GET"` instead of `[ "GET" ]` would let every method through
 - a path under `/healthz` or `/gateway`, which the gateway uses itself
 - settings for [several backends](#several-backends) that wouldn't work: `SessionAffinity` or `HealthCheck` without `Enabled`, a health check path without a leading `/`, two clusters with the same `AffinityKeyName`, or a name that can't be a cookie name
 - a timeout or interval of a day or more, such as `"15"`, which .NET reads as 15 days. Write `"00:00:15"`
@@ -279,20 +308,20 @@ It refuses:
 - a [mock response](#mock-responses) with another status, with a body for status 204 or 205, or with a header that can't be sent or that the gateway sets itself, and a route that names a mock that doesn't exist
 - a `CacheSeconds` that isn't a whole number from 1 to 86400, or a route with `CacheSeconds` and `RequireToken` or `RequireApiKey`
 - a `SplitCluster` without `SplitPercent` or the other way round, a `SplitPercent` that isn't a whole number from 0 to 100, or a route with `SplitPercent` and `CacheSeconds`
-- the same name in both route files with different contents, for routes, clusters, redirect rules, clients, CORS rules and mocks, because one would silently replace the other
+- the same name in two files with different contents, for routes, clusters, redirect rules, clients, CORS rules and mocks, because one would silently replace the other
 
 It doesn't check whether a backend answers.
 
-`dotnet test` checks the route files in the repo the same way, and `deploy.ps1` runs the tests first, so a bad route stops the deploy.
+`dotnet test` checks `services.json` and the route files in the repo the same way, and `deploy.ps1` runs the tests first, so a bad route stops the deploy.
 
 On App Service:
 
 - To see why the gateway didn't start, turn on its log with `az webapp log config -g <group> -n <app> --docker-container-logging filesystem`, then read it with `az webapp log tail -g <group> -n <app>`.
-- After editing a route file on the server, restart the app. .NET may not notice a change on a network share, which is where App Service keeps the files. To pick up changes without a restart, set `DOTNET_USE_POLLING_FILE_WATCHER=1`, which looks for them every 4 seconds.
+- After editing `services.json` or a route file on the server, restart the app. .NET may not notice a change on a network share, which is where App Service keeps the files. To pick up changes without a restart, set `DOTNET_USE_POLLING_FILE_WATCHER=1`, which looks for them every 4 seconds.
 
 ## Change routes without a deployment
 
-Normally the route files come with the deployment. With `Gateway:RoutesFolder` the gateway takes them from a folder with published versions, so a change or a rollback needs no deployment and no restart. Any folder that all gateway instances can read works, such as `/home` on App Service, a mounted Azure Files share or a Docker volume.
+Normally `services.json` and the route files come with the deployment. With `Gateway:RoutesFolder` the gateway takes them from a folder with published versions, so a change or a rollback needs no deployment and no restart. Any folder that all gateway instances can read works, such as `/home` on App Service, a mounted Azure Files share or a Docker volume.
 
 To set it up on App Service:
 
@@ -301,23 +330,24 @@ To set it up on App Service:
    `cd /home/site/wwwroot && Gateway__RoutesFolder=/home/gateway-routes dotnet Zion.AppGateway.dll publish-routes . "First version"`
 3. Set the app setting `Gateway__RoutesFolder` to `/home/gateway-routes`. The app restarts and uses version 0001.
 
-**From then on, the route files in a deployment are ignored.** Change routes only with these commands, and set `Gateway__RoutesFolder` for them as in step 2:
+**From then on, `services.json` and the route files in a deployment are ignored.** Change routes only with these commands, and set `Gateway__RoutesFolder` for them as in step 2:
 
 ```bash
-dotnet Zion.AppGateway.dll publish-routes <folder> "<note>"   # checks both files and publishes them as a new version
+dotnet Zion.AppGateway.dll publish-routes <folder> "<note>"   # checks services.json, routes.dev.json and routes.qa.json, and publishes them as a new version
 dotnet Zion.AppGateway.dll use-routes 7                       # goes back to version 7, or forward to it
 dotnet Zion.AppGateway.dll list-routes                        # lists all versions and marks the one in use
 ```
 
 - **Checked first:** both commands run the [configuration checks](#configuration-checks), and change nothing when there's a problem. They use the settings of the shell they run in, so settings such as `Gateway__AllowedBackends__0` have to be there too.
+- **Files:** `publish-routes` takes a folder with `services.json`, `routes.dev.json` and `routes.qa.json`. It refuses a folder without `services.json` when the version in use has one.
 - **How fast:** every gateway looks for another version every 10 seconds. To change that, set `Gateway:RoutesCheckSeconds` to a whole number from 1 to 3600.
-- **Both files change together,** and requests that are running aren't cut off.
+- **All files change together,** and requests that are running aren't cut off.
 - **A version that a gateway refuses:** it keeps the one it has. The log says why, and `/gateway/status` shows the refusal and the version in use.
 - **When the storage is down,** the gateway keeps its routes and looks again. If it starts in that time, or if the published version is broken, it uses its own copy of the last version it used. The copy is in `~/.local/share/zion-app-gateway` on Linux, or in the folder in `Gateway:RoutesCopyFolder`. Without a copy, the gateway doesn't start.
 - **Nothing published yet:** if the folder is empty and there's no copy, the gateway uses the deployed files. A missing folder counts as storage that is down.
 - **Don't edit a published version.** Publish a new one. The gateway reads a version only once, and never deletes old ones.
 - **Write access:** whoever can write to the folder can change every route. The gateway itself only reads it.
-- **App settings** still override values in the route files.
+- **App settings** still override values in the files. For an address from `services.json`, use the names of its cluster, for example `ReverseProxy__Clusters__dev-orders-api__Destinations__d1__Address`.
 - **To remove all routes of an environment,** keep one, for example a [mock](#mock-responses) with status 410. Losing all of them is refused, because it's usually an accident.
 
 ## Monitoring

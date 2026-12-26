@@ -33,6 +33,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
     private CheckedConfig _accepted = CheckedConfig.Refused([]);
     private LoadedRoutes? _acceptedRoutes;
     private ConfigRefusal? _refusedAtStart;
+    private bool _usesServices;
 
     public CheckedConfigProvider(
         IConfiguration configuration,
@@ -95,7 +96,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
 
     private CheckedConfig Read(IReadOnlyList<RouteConfig> inUse)
     {
-        var problems = _stored?.Loaded.Problems ?? RouteFiles.Problems(_environment.ContentRootFileProvider);
+        var problems = _stored?.Loaded.Problems ?? DeployedFileProblems();
         if (problems.Count > 0)
         {
             // The values of a broken file are incomplete, so the rest isn't checked.
@@ -103,6 +104,21 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         }
 
         return _checks.Read(_configuration, inUse);
+    }
+
+    private IReadOnlyList<string> DeployedFileProblems()
+    {
+        var files = _environment.ContentRootFileProvider;
+        var hasServices = files.GetFileInfo(ServiceList.FileName).Exists;
+        if (_usesServices && !hasServices)
+        {
+            // A gateway may start without the list, but losing it later is an accident.
+            return [$"{ServiceList.FileName} is missing."];
+        }
+
+        var problems = RouteFiles.Problems(files);
+        _usesServices |= hasServices && problems.Count == 0;
+        return problems;
     }
 
     private void OnConfigurationChanged()

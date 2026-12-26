@@ -183,15 +183,12 @@ public sealed class GatewayTests(EchoBackend backend) : IClassFixture<EchoBacken
     }
 }
 
-/// <summary>Loads the real routes.dev.json and routes.qa.json, so a broken route file fails the build.</summary>
+/// <summary>
+/// Loads the real services.json and route files, so a broken file fails the build. These tests hold for
+/// any valid files, so a new service needs no change here.
+/// </summary>
 public sealed class EnvironmentRouteTests
 {
-    private static readonly string[] ProductionPrefixes =
-    [
-        "/shop/app", "/shop/api",
-        "/billing/app", "/billing/api",
-    ];
-
     private static WebApplicationFactory<Program> Gateway(Dictionary<string, string?>? settings = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -222,35 +219,37 @@ public sealed class EnvironmentRouteTests
         using var factory = Gateway();
         var routes = EnvironmentRoutes(factory, environment);
 
-        Assert.Equal(ProductionPrefixes.Select(p => $"/{environment}{p}").Order().ToArray(), Prefixes(routes));
-
         foreach (var route in routes)
         {
+            Assert.StartsWith($"/{environment}/", route.Config.Match.Path!);
             Assert.True(route.Config.Match.Hosts is null or { Count: 0 });
-
-            var isUi = route.Config.Match.Path!.Contains("/app/", StringComparison.Ordinal);
-            Assert.Equal(isUi, RouteConventions.IsSet(route.Config, RouteConventions.RedirectBarePath));
-
-            if (route.Cluster is null)
-            {
-                // The configuration checks allow that only for a route with a mock response.
-                continue;
-            }
-
-            var cluster = route.Cluster.Model.Config;
-            Assert.Equal(TimeSpan.FromMinutes(4), cluster.HttpRequest?.ActivityTimeout);
-            Assert.All(cluster.Destinations!.Values, destination =>
-            {
-                Assert.StartsWith("https://", destination.Address);
-                Assert.Contains($"-{environment}.", destination.Address);
-            });
         }
+    }
+
+    [Fact]
+    public void A_cluster_gets_the_general_timeout_unless_it_has_its_own()
+    {
+        using var factory = Gateway(new()
+        {
+            ["Gateway:BackendTimeout"] = "00:03:00",
+            ["ReverseProxy:Clusters:plain:Destinations:d1:Address"] = "https://plain.example.com/",
+            ["ReverseProxy:Clusters:slow:Destinations:d1:Address"] = "https://slow.example.com/",
+            ["ReverseProxy:Clusters:slow:HttpRequest:ActivityTimeout"] = "00:20:00",
+        });
+        var clusters = factory.Services.GetRequiredService<IProxyStateLookup>();
+
+        Assert.Equal(TimeSpan.FromMinutes(3), Timeout("plain"));
+        Assert.Equal(TimeSpan.FromMinutes(20), Timeout("slow"));
+
+        TimeSpan? Timeout(string id) =>
+            clusters.TryGetCluster(id, out var cluster) ? cluster.Model.Config.HttpRequest?.ActivityTimeout : null;
     }
 
     [Fact]
     public void Host_mode_keeps_production_paths_and_matches_the_host()
     {
-        using var factory = Gateway(new()
+        using var pathMode = Gateway();
+        using var hostMode = Gateway(new()
         {
             ["Gateway:Hosts:dev"] = "dev-gw.example.test",
             ["Gateway:Hosts:qa"] = "qa-gw.example.test",
@@ -258,36 +257,52 @@ public sealed class EnvironmentRouteTests
 
         foreach (var environment in new[] { "dev", "qa" })
         {
-            var routes = EnvironmentRoutes(factory, environment);
+            var pathRoutes = EnvironmentRoutes(pathMode, environment);
+            var hostRoutes = EnvironmentRoutes(hostMode, environment);
 
+            Assert.All(hostRoutes, route => Assert.Equal(new[] { $"{environment}-gw.example.test" }, route.Config.Match.Hosts));
             Assert.Equal(
-                ProductionPrefixes.Order().ToArray(),
-                Prefixes(routes));
-            Assert.All(routes, r => Assert.Equal(new[] { $"{environment}-gw.example.test" }, r.Config.Match.Hosts));
+                Prefixes(pathRoutes).Select(prefix => prefix[$"/{environment}".Length..]).Order().ToArray(),
+                Prefixes(hostRoutes));
         }
     }
 
-    [Theory]
-    [InlineData("/dev/shop/app", "/dev/shop/app/")]
-    [InlineData("/qa/billing/app?x=1", "/qa/billing/app/?x=1")]
-    public async Task Real_routes_redirect_bare_ui_paths(string requested, string location)
+    [Fact]
+    public async Task Real_routes_redirect_bare_ui_paths()
     {
         using var factory = Gateway();
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var routes = factory.Services.GetRequiredService<IProxyStateLookup>().GetRoutes()
+            .Where(route => RouteConventions.IsSet(route.Config, RouteConventions.RedirectBarePath))
+            // These ask for the key or token first.
+            .Where(route => !RouteConventions.IsSet(route.Config, GatewayConfigFilter.RequireApiKey)
+                && !RouteConventions.IsSet(route.Config, GatewayConfigFilter.RequireTokenKey))
+            .ToList();
 
-        var response = await client.GetAsync(requested);
+        foreach (var route in routes)
+        {
+            var prefix = RouteConventions.GetPrefix(route.Config);
+            Assert.NotNull(prefix);
+            var response = await client.GetAsync($"{prefix}?x=1");
 
-        Assert.Equal(HttpStatusCode.MovedPermanently, response.StatusCode);
-        Assert.Equal(location, response.Headers.Location!.OriginalString);
+            Assert.Equal(HttpStatusCode.MovedPermanently, response.StatusCode);
+            Assert.Equal($"{prefix}/?x=1", response.Headers.Location!.OriginalString);
+        }
     }
 
     [Fact]
     public async Task Path_mode_needs_the_environment_segment()
     {
-        using var factory = Gateway();
+        using var factory = Gateway(new()
+        {
+            ["ReverseProxy:Routes:dev-answer:Match:Path"] = "/answer-of-this-test",
+            ["ReverseProxy:Routes:dev-answer:Metadata:Environment"] = "dev",
+            ["ReverseProxy:Routes:dev-answer:Metadata:Mock"] = "answer-of-this-test",
+            ["Mocks:answer-of-this-test:Body"] = "hello",
+        });
+        var client = factory.CreateClient();
 
-        var response = await factory.CreateClient().GetAsync("/shop/app/");
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/dev/answer-of-this-test")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/answer-of-this-test")).StatusCode);
     }
 }
