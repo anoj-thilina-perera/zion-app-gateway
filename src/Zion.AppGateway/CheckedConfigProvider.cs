@@ -3,8 +3,11 @@ using Yarp.ReverseProxy.Configuration;
 
 namespace Zion.AppGateway;
 
-/// <summary>Since when the configuration is in use, and the change that was refused after that, if any.</summary>
-public sealed record ConfigState(DateTimeOffset InUseSince, ConfigRefusal? Refused);
+/// <summary>
+/// Since when the configuration is in use, and the change that was refused after that, if any.
+/// Routes says which version of the route files it is, when they come from the storage.
+/// </summary>
+public sealed record ConfigState(DateTimeOffset InUseSince, ConfigRefusal? Refused, LoadedRoutes? Routes = null);
 
 public sealed record ConfigRefusal(DateTimeOffset At, IReadOnlyList<string> Problems);
 
@@ -21,12 +24,15 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
     private readonly ApiClients _clients;
     private readonly CorsRules _corsRules;
     private readonly MockResponses _mocks;
+    private readonly StoredRoutes? _stored;
     private readonly ILogger _log;
     private readonly InMemoryConfigProvider _provider;
     private readonly IDisposable _subscription;
     private readonly object _gate = new();
     private volatile ConfigState _state;
     private CheckedConfig _accepted = CheckedConfig.Refused([]);
+    private LoadedRoutes? _acceptedRoutes;
+    private ConfigRefusal? _refusedAtStart;
 
     public CheckedConfigProvider(
         IConfiguration configuration,
@@ -36,7 +42,8 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         ApiClients clients,
         CorsRules corsRules,
         MockResponses mocks,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        StoredRoutes? stored = null)
     {
         _configuration = configuration;
         _environment = environment;
@@ -45,6 +52,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         _clients = clients;
         _corsRules = corsRules;
         _mocks = mocks;
+        _stored = stored;
         _log = loggerFactory.CreateLogger("Gateway.Config");
 
         lock (_gate)
@@ -53,6 +61,13 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
             _subscription = ChangeToken.OnChange(configuration.GetReloadToken, OnConfigurationChanged);
 
             var config = Read([]);
+            if (config.Problems.Count > 0 && _stored?.UseCopy("The published version can't be used") == true)
+            {
+                _refusedAtStart = new ConfigRefusal(DateTimeOffset.UtcNow, config.Problems);
+                _log.LogError("The published routes were refused. Problems:{Problems}", AsList(config.Problems));
+                config = Read([]);
+            }
+
             if (config.Problems.Count > 0)
             {
                 _subscription.Dispose();
@@ -61,8 +76,16 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
             }
 
             _accepted = config;
+            _acceptedRoutes = _stored?.Loaded;
             _provider = new InMemoryConfigProvider(config.Routes, config.Clusters);
-            _state = new ConfigState(DateTimeOffset.UtcNow, null);
+            _state = new ConfigState(DateTimeOffset.UtcNow, _refusedAtStart, _acceptedRoutes);
+            if (_acceptedRoutes?.Reason is { } reason)
+            {
+                _log.LogWarning(
+                    "{Reason}, so the gateway uses {Routes}",
+                    reason.TrimEnd('.'),
+                    _acceptedRoutes.From == RoutesFrom.Copy ? $"its own copy of version {_acceptedRoutes.Version}" : "the route files it was deployed with");
+            }
         }
     }
 
@@ -72,7 +95,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
 
     private CheckedConfig Read(IReadOnlyList<RouteConfig> inUse)
     {
-        var problems = RouteFiles.Problems(_environment.ContentRootFileProvider);
+        var problems = _stored?.Loaded.Problems ?? RouteFiles.Problems(_environment.ContentRootFileProvider);
         if (problems.Count > 0)
         {
             // The values of a broken file are incomplete, so the rest isn't checked.
@@ -88,6 +111,7 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
         {
             try
             {
+                var routes = _stored?.Loaded;
                 var config = Read(_provider.GetConfig().Routes);
                 if (config.Problems.Count > 0)
                 {
@@ -96,6 +120,8 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
                 }
 
                 _accepted = config;
+                _acceptedRoutes = routes;
+                _refusedAtStart = null;
                 _provider.Update(config.Routes, config.Clusters);
             }
             catch (Exception ex)
@@ -149,7 +175,8 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
             _clients.Use(_accepted.Clients);
             _corsRules.Use(_accepted.CorsRules);
             _mocks.Use(_accepted.Mocks);
-            _state = new ConfigState(DateTimeOffset.UtcNow, null);
+            _state = new ConfigState(DateTimeOffset.UtcNow, _refusedAtStart, _acceptedRoutes);
+            KeepCopy();
             _log.LogInformation(
                 "Configuration in use: {Routes} routes, {Clusters} clusters, {Redirects} redirects, {Clients} clients, {CorsRules} CORS rules, {Mocks} mocks",
                 proxyConfigs.Sum(config => config.Routes.Count),
@@ -158,6 +185,22 @@ public sealed class CheckedConfigProvider : IProxyConfigProvider, IConfigChangeL
                 _accepted.Clients.Count,
                 _accepted.CorsRules.Count,
                 _accepted.Mocks.Count);
+        }
+    }
+
+    private void KeepCopy()
+    {
+        if (_acceptedRoutes is { From: RoutesFrom.Storage } routes)
+        {
+            _log.LogInformation("Version {Version} of the routes is in use", routes.Version);
+            try
+            {
+                _stored?.Keep(routes);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.LogWarning("The gateway can't keep its own copy of the routes, so it won't start while the storage is down: {Problem}", ex.Message);
+            }
         }
     }
 

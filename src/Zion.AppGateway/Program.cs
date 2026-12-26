@@ -22,11 +22,13 @@ if (args is ["new-key"])
 
 var builder = WebApplication.CreateBuilder(args);
 
-// One gateway for dev and QA: each environment's routes are in its own file.
+// One gateway for dev and QA: each environment's routes are in its own file. The files come with the
+// deployment, or from a folder with published versions when Gateway:RoutesFolder is set.
 // Environment variables and command-line arguments are added again afterwards,
 // so App Service app settings still override values from these files.
+var storedRoutes = StoredRoutes.From(builder.Configuration, builder.Environment);
 builder.Configuration
-    .AddRouteFiles()
+    .AddRouteFiles(storedRoutes)
     .AddEnvironmentVariables()
     .AddCommandLine(args);
 
@@ -74,6 +76,12 @@ builder.Services.AddOutputCache(o =>
 builder.Services.AddSingleton(RedirectChecks.From(builder.Configuration));
 builder.Services.AddSingleton<RedirectEndpoints>();
 builder.Services.AddSingleton<ConfigChecks>();
+if (storedRoutes is not null)
+{
+    builder.Services.AddSingleton(storedRoutes);
+    builder.Services.AddHostedService<StoredRoutesWatcher>();
+}
+
 builder.Services.AddSingleton<CheckedConfigProvider>();
 builder.Services.AddSingleton<IProxyConfigProvider>(sp => sp.GetRequiredService<CheckedConfigProvider>());
 builder.Services.AddSingleton<IConfigChangeListener>(sp => sp.GetRequiredService<CheckedConfigProvider>());
@@ -94,6 +102,12 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNEC
 }
 
 var app = builder.Build();
+
+if (RouteCommands.Has(args))
+{
+    Environment.ExitCode = RouteCommands.Run(args, storedRoutes, app.Configuration, app.Services.GetRequiredService<ConfigChecks>(), Console.Out);
+    return;
+}
 
 // Reads the first configuration. When it is bad, the gateway stops here and lists every problem.
 app.Services.GetRequiredService<CheckedConfigProvider>();

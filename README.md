@@ -255,6 +255,7 @@ The gateway can keep an answer in memory for a while and give it to later reques
 
 The gateway checks all routes and clusters before it uses them.
 
+- **Without a deployment:** routes can also come from [published versions in a folder](#change-routes-without-a-deployment).
 - **At startup,** a mistake stops the gateway, and the log lists every problem.
 - **While it runs,** it watches both route files. A good change is used without a restart, usually within a second. A bad one is refused, and the gateway keeps the last good configuration. The log says why, and `/gateway/status` shows that a change was refused. The reasons are on that page only in Development.
 - **Both files count as one configuration.** While one is broken, changes in the other wait too.
@@ -288,6 +289,36 @@ On App Service:
 
 - To see why the gateway didn't start, turn on its log with `az webapp log config -g <group> -n <app> --docker-container-logging filesystem`, then read it with `az webapp log tail -g <group> -n <app>`.
 - After editing a route file on the server, restart the app. .NET may not notice a change on a network share, which is where App Service keeps the files. To pick up changes without a restart, set `DOTNET_USE_POLLING_FILE_WATCHER=1`, which looks for them every 4 seconds.
+
+## Change routes without a deployment
+
+Normally the route files come with the deployment. With `Gateway:RoutesFolder` the gateway takes them from a folder with published versions, so a change or a rollback needs no deployment and no restart. Any folder that all gateway instances can read works, such as `/home` on App Service, a mounted Azure Files share or a Docker volume.
+
+To set it up on App Service:
+
+1. Open a shell in the running app: `az webapp ssh -g <group> -n <app>`
+2. Publish the deployed files as the first version:
+   `cd /home/site/wwwroot && Gateway__RoutesFolder=/home/gateway-routes dotnet Zion.AppGateway.dll publish-routes . "First version"`
+3. Set the app setting `Gateway__RoutesFolder` to `/home/gateway-routes`. The app restarts and uses version 0001.
+
+**From then on, the route files in a deployment are ignored.** Change routes only with these commands, and set `Gateway__RoutesFolder` for them as in step 2:
+
+```bash
+dotnet Zion.AppGateway.dll publish-routes <folder> "<note>"   # checks both files and publishes them as a new version
+dotnet Zion.AppGateway.dll use-routes 7                       # goes back to version 7, or forward to it
+dotnet Zion.AppGateway.dll list-routes                        # lists all versions and marks the one in use
+```
+
+- **Checked first:** both commands run the [configuration checks](#configuration-checks), and change nothing when there's a problem. They use the settings of the shell they run in, so settings such as `Gateway__AllowedBackends__0` have to be there too.
+- **How fast:** every gateway looks for another version every 10 seconds. To change that, set `Gateway:RoutesCheckSeconds` to a whole number from 1 to 3600.
+- **Both files change together,** and requests that are running aren't cut off.
+- **A version that a gateway refuses:** it keeps the one it has. The log says why, and `/gateway/status` shows the refusal and the version in use.
+- **When the storage is down,** the gateway keeps its routes and looks again. If it starts in that time, or if the published version is broken, it uses its own copy of the last version it used. The copy is in `~/.local/share/zion-app-gateway` on Linux, or in the folder in `Gateway:RoutesCopyFolder`. Without a copy, the gateway doesn't start.
+- **Nothing published yet:** if the folder is empty and there's no copy, the gateway uses the deployed files. A missing folder counts as storage that is down.
+- **Don't edit a published version.** Publish a new one. The gateway reads a version only once, and never deletes old ones.
+- **Write access:** whoever can write to the folder can change every route. The gateway itself only reads it.
+- **App settings** still override values in the route files.
+- **To remove all routes of an environment,** keep one, for example a [mock](#mock-responses) with status 410. Losing all of them is refused, because it's usually an accident.
 
 ## Monitoring
 

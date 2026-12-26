@@ -28,8 +28,14 @@ public static class RouteFiles
     // The default also escapes letters such as é and characters such as <.
     private static readonly JsonSerializerOptions ReadableJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public static IConfigurationBuilder AddRouteFiles(this IConfigurationBuilder builder)
+    /// <param name="stored">The routes from the storage, which then replace the deployed files.</param>
+    public static IConfigurationBuilder AddRouteFiles(this IConfigurationBuilder builder, StoredRoutes? stored = null)
     {
+        if (stored is not null)
+        {
+            return builder.Add(stored);
+        }
+
         foreach (var name in Names)
         {
             // When a changed file is broken, .NET empties its values and throws where nobody sees it.
@@ -47,16 +53,25 @@ public static class RouteFiles
         return builder;
     }
 
-    public static IReadOnlyList<string> Problems(IFileProvider files)
+    public static IReadOnlyList<string> Problems(IFileProvider files) =>
+        Load(name => files.GetFileInfo(name) is { Exists: true } file ? file.CreateReadStream() : null).Problems;
+
+    /// <summary>Reads both files into one set of values. The values are complete only without problems.</summary>
+    /// <param name="open">Opens a file, or returns null when it's missing.</param>
+    public static (IDictionary<string, string?> Values, IReadOnlyList<string> Problems) Load(Func<string, Stream?> open)
     {
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var problems = new List<string>();
         var loaded = new List<(string Name, IConfiguration Config)>();
         foreach (var name in Names)
         {
-            var config = Read(files, name, problems);
-            if (config is not null)
+            if (Read(open, name, problems) is { } file)
             {
-                loaded.Add((name, config));
+                loaded.Add((name, new ConfigurationRoot([file])));
+                foreach (var (key, value) in file.Values)
+                {
+                    values[key] = value;
+                }
             }
         }
 
@@ -68,22 +83,21 @@ public static class RouteFiles
             }
         }
 
-        return problems;
+        return (values, problems);
     }
 
-    private static IConfiguration? Read(IFileProvider files, string name, List<string> problems)
+    private static ParsedFile? Read(Func<string, Stream?> open, string name, List<string> problems)
     {
-        var file = files.GetFileInfo(name);
-        if (!file.Exists)
-        {
-            problems.Add($"{name} is missing.");
-            return null;
-        }
-
         try
         {
-            using var stream = file.CreateReadStream();
-            return new ConfigurationBuilder().AddJsonStream(WithBodiesAsText(stream)).Build();
+            using var stream = open(name);
+            if (stream is not null)
+            {
+                return new ParsedFile(WithBodiesAsText(stream));
+            }
+
+            problems.Add($"{name} is missing.");
+            return null;
         }
         catch (FileNotFoundException)
         {
@@ -185,6 +199,19 @@ public static class RouteFiles
         }
 
         return null;
+    }
+
+    private sealed class ParsedFile : JsonConfigurationProvider
+    {
+        public ParsedFile(Stream json)
+            : base(new JsonConfigurationSource { Optional = true }) => Load(json);
+
+        public IDictionary<string, string?> Values => Data;
+
+        // It was read already, and ConfigurationRoot would read it again.
+        public override void Load()
+        {
+        }
     }
 
     private sealed class RouteFileSource : JsonConfigurationSource

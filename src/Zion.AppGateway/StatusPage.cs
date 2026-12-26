@@ -75,6 +75,17 @@ public static class StatusPage
                 """);
         }
 
+        if (state.Routes is { } files)
+        {
+            var from = files.From switch
+            {
+                RoutesFrom.Storage => $"version {files.Version}",
+                RoutesFrom.Copy => $"the gateway's own copy of version {files.Version}, because it couldn't use the storage when it started",
+                _ => "the deployed ones, because nothing was published yet",
+            };
+            html.Append($"""<p class="meta">Route files: {WebUtility.HtmlEncode(from)}.</p>""");
+        }
+
         html.Append("""
             <h2>Backends</h2>
             <table><thead><tr><th>Cluster</th><th>Backend</th><th>Health</th></tr></thead><tbody>
