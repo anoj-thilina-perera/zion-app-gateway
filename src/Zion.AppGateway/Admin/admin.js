@@ -1,8 +1,9 @@
 import { createEditor } from "/gateway/admin/editor.js";
+import { createAudit } from "/gateway/admin/audit.js";
 "use strict";
 
 const BASE = "/gateway/admin", root = document.getElementById("app");
-const VIEWS = [["overview", "Overview"], ["services", "Services"], ["routes", "Routes & redirects"], ["clients", "API clients"], ["versions", "Versions"], ["changes", "Changes"]];
+const VIEWS = [["overview", "Overview"], ["services", "Services"], ["routes", "Routes & redirects"], ["clients", "API clients"], ["versions", "Versions"], ["audit", "Audit log"], ["changes", "Changes"]];
 const ENVS = [["all", "All"], ["dev", "dev"], ["qa", "qa"]];
 let key = null, data = null, authed = false, fatal = null, signinError = "", pendingFocus = null;
 let view = readView(), filter = "", env = "all", showServiceRoutes = false, updatedAt = null, lastFetchAt = 0, stale = false, loading = false;
@@ -119,6 +120,7 @@ function errorText(res) {
   return "The gateway answered with status " + res.status + ".";
 }
 const editor = createEditor({ h, request, errorText, render, getData: () => data, reload: loadData, focus: name => { pendingFocus = name; } });
+const audit = createAudit({ h, request, errorText, render, focus: name => { pendingFocus = name; }, fmtDate, wrapTable, th });
 
 function banners() {
   const out = [], cfg = data.config || {};
@@ -304,6 +306,7 @@ function viewContent() {
   if (v === "services") return servicesView();
   if (v === "routes") return routesView();
   if (v === "clients") return clientsView();
+  if (v === "audit") return audit.view();
   if (v === "changes") return editor.changesView();
   return versionsView();
 }
@@ -421,7 +424,7 @@ async function loadData() {
     updatedAt = snapshotTime(data);
     stale = false;
     render();
-    if (configId() !== before) loadVersions();
+    if (configId() !== before) { loadVersions(); if (activeView() === "audit") audit.load(); }
     return;
   }
   if (res.status === 401) {
@@ -433,7 +436,7 @@ async function loadData() {
   stale = true;
   render();
 }
-function onRefresh() { loadVersions(); loadData(); }
+function onRefresh() { loadVersions(); if (activeView() === "audit") audit.load(); loadData(); }
 async function submitKey(e) {
   e.preventDefault();
   const seq = ++submitSeq, input = root.querySelector("#key"), candidate = input ? input.value : "";
@@ -451,9 +454,11 @@ async function submitKey(e) {
     loading = false;
     updatedAt = snapshotTime(data);
     resetVersions();
+    audit.reset();
     editor.reset();
     render();
     if (activeView() === "versions") loadVersions();
+    if (activeView() === "audit") audit.load();
     return;
   }
   key = null;
@@ -465,6 +470,7 @@ async function submitKey(e) {
 }
 function lock() {
   editor.reset();
+  audit.reset();
   session += 1;
   key = null; data = null; authed = false; fatal = null; signinError = ""; stale = false; loading = false; updatedAt = null;
   resetVersions();
@@ -480,6 +486,7 @@ async function boot() {
     updatedAt = snapshotTime(data);
     render();
     if (activeView() === "versions") loadVersions();
+    if (activeView() === "audit") audit.load();
   } else if (res.status === 401) {
     pendingFocus = "key";
     signinError = "";
@@ -497,6 +504,7 @@ window.addEventListener("hashchange", () => {
   editor.viewChanged();
   render(true);
   if (activeView() === "versions") loadVersions();
+  if (activeView() === "audit") audit.load();
 });
 setInterval(() => {
   // A reload would clear the text somebody is about to copy.

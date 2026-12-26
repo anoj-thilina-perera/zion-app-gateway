@@ -11,8 +11,9 @@ public sealed record RouteVersion(string Name, DateTimeOffset? Published, string
 /// <list type="bullet">
 /// <item>versions/0007/ holds one version of the route files and the service list. It never changes after it was published.</item>
 /// <item>The file "current" names the version in use. To roll back, it names an older one.</item>
+/// <item>audit/ holds a record of every change, see <see cref="AuditLog"/>.</item>
 /// </list>
-/// Both are written under another name first and then renamed, so a gateway never reads half a version.
+/// All are written under another name first and then renamed, so a gateway never reads half a version.
 /// </summary>
 public sealed class RouteStore(string folder)
 {
@@ -23,15 +24,13 @@ public sealed class RouteStore(string folder)
 
     public string Folder => folder;
 
+    public AuditLog Audit { get; } = new(Path.Combine(folder, "audit"));
+
     /// <summary>The version in use, or null when nothing was published yet.</summary>
     /// <exception cref="IOException">The folder is missing or can't be read.</exception>
     public string? Current()
     {
-        if (!Directory.Exists(folder))
-        {
-            throw new DirectoryNotFoundException($"The folder {folder} is missing or can't be reached.");
-        }
-
+        ThrowWhenGone();
         string name;
         try
         {
@@ -44,6 +43,16 @@ public sealed class RouteStore(string folder)
 
         // The name becomes part of a path, so nothing else may be in it.
         return IsName(name) ? name : throw new IOException($"{_current} must hold a version number such as 0007.");
+    }
+
+    /// <summary>Without this check, a share that isn't connected looks like a folder without versions or records.</summary>
+    /// <exception cref="DirectoryNotFoundException">The folder is missing or can't be reached.</exception>
+    public void ThrowWhenGone()
+    {
+        if (!Directory.Exists(folder))
+        {
+            throw new DirectoryNotFoundException($"The folder {folder} is missing or can't be reached.");
+        }
     }
 
     /// <summary>All files of a version, read completely before anything is done with them.</summary>

@@ -13,6 +13,7 @@ public sealed record PublishResult(string? Version, IReadOnlyList<string> Proble
 /// <summary>
 /// Checks route files and publishes them, for the commands and for the admin page. The checks and settings
 /// are the same as in the running gateway, and the routes in use don't change until a version is published.
+/// Every change gets a record in the audit log.
 /// </summary>
 /// <param name="inUse">The routes in use now, to notice an environment that got lost.</param>
 public sealed class RoutePublisher(
@@ -45,42 +46,109 @@ public sealed class RoutePublisher(
     }
 
     /// <summary>Publishes the files as a new version, unless they have a problem.</summary>
+    /// <param name="who">For the audit log.</param>
     /// <param name="basis">With it, nothing is changed when somebody else published in the meantime.</param>
-    public PublishResult Publish(IReadOnlyDictionary<string, byte[]> files, string? note, Basis? basis = null) =>
-        Switch(basis, () => Problems(files), () => routes.Store.Add(files, string.IsNullOrWhiteSpace(note) ? null : note.Trim().ReplaceLineEndings(" ")));
-
-    /// <summary>Goes back to an older version, or forward again.</summary>
-    /// <exception cref="DirectoryNotFoundException">The version doesn't exist.</exception>
-    public PublishResult Use(string version, Basis? basis = null) =>
-        Switch(basis, () => ProblemsWhenUsed(routes.Store.Read(version)), () => version);
-
-    private PublishResult Switch(Basis? basis, Func<IReadOnlyList<string>> check, Func<string> store)
+    public PublishResult Publish(IReadOnlyDictionary<string, byte[]> files, string? note, string who, Basis? basis = null)
     {
         lock (_gate)
         {
-            if (basis is not null && routes.Store.Current() is var current && current != basis.Version)
+            var before = Before(basis);
+            if (IsOutdated(basis, before) is { } outdated)
             {
-                return new PublishResult(current, [], IsOutdated: true);
+                return outdated;
             }
 
-            var problems = check();
+            var problems = Problems(files);
             if (problems.Count > 0)
             {
                 return new PublishResult(null, problems);
             }
 
-            var version = store();
-            routes.Store.Use(version);
-            try
+            var line = string.IsNullOrWhiteSpace(note) ? null : note.Trim().ReplaceLineEndings(" ");
+            return Switch(AuditLog.Published, before, routes.Store.Add(files, line), files, line, who);
+        }
+    }
+
+    /// <summary>Goes back to an older version, or forward again.</summary>
+    /// <exception cref="DirectoryNotFoundException">The version doesn't exist.</exception>
+    public PublishResult Use(string version, string who, Basis? basis = null)
+    {
+        lock (_gate)
+        {
+            var before = Before(basis);
+            if (IsOutdated(basis, before) is { } outdated)
             {
-                routes.Refresh();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // It is published. The gateway looks again in a few seconds, like all others.
+                return outdated;
             }
 
-            return new PublishResult(version, []);
+            var files = routes.Store.Read(version);
+            var problems = ProblemsWhenUsed(files);
+            return problems.Count > 0 ? new PublishResult(null, problems) : Switch(AuditLog.Used, before, version, files, null, who);
+        }
+    }
+
+    /// <summary>
+    /// The version in use until now. The commands don't care which one it is, so they also work when the
+    /// folder doesn't exist yet or its file "current" is broken.
+    /// </summary>
+    private string? Before(Basis? basis)
+    {
+        try
+        {
+            return routes.Store.Current();
+        }
+        catch (Exception ex) when (basis is null && ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static PublishResult? IsOutdated(Basis? basis, string? current) =>
+        basis is null || basis.Version == current ? null : new PublishResult(current, [], IsOutdated: true);
+
+    private PublishResult Switch(
+        string action, string? before, string version, IReadOnlyDictionary<string, byte[]> files, string? note, string who)
+    {
+        // The record comes first, so no change is without one. When the change then fails, it's taken back.
+        var record = before == version ? null
+            : routes.Store.Audit.Add(action, version, before, who, note, ChangesSince(before, files));
+        try
+        {
+            routes.Store.Use(version);
+        }
+        catch when (record is not null)
+        {
+            routes.Store.Audit.Remove(record);
+            throw;
+        }
+
+        try
+        {
+            routes.Refresh();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It is published. The gateway looks again in a few seconds, like all others.
+        }
+
+        return new PublishResult(version, []);
+    }
+
+    /// <summary>Null when the version before can't be read, which must not stop anybody from replacing it.</summary>
+    private IReadOnlyList<RouteChange>? ChangesSince(string? before, IReadOnlyDictionary<string, byte[]> files)
+    {
+        if (before is null)
+        {
+            return routes.Loaded.Problems.Count == 0 ? RouteChanges.Between(routes.Loaded.Files, files) : null;
+        }
+
+        try
+        {
+            return RouteChanges.Between(routes.Store.Read(before), files);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 

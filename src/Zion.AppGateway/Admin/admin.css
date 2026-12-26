@@ -142,6 +142,11 @@ legend { color: var(--muted); padding: 0 4px; }
 .diff-removed { color: var(--red); }
 .diff-same, .diff-gap { color: var(--muted); }
 .diff-gap { font-style: italic; }
+.differences { overflow-wrap: anywhere; }
+.differences summary { cursor: pointer; color: var(--accent); }
+.lines { background: var(--bg); white-space: normal; }
+.lines h2 { font-size: 14px; }
+.older { margin-top: 12px; }
 @media (max-width: 800px) {
   .layout { flex-direction: column; }
   .sidebar {

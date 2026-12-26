@@ -4,13 +4,24 @@ const FILES = ["services.json", "routes.dev.json", "routes.qa.json"];
 const RULES = [["RedirectBarePath", "Send /path on to /path/ (for a UI)"], ["KeepPrefix", "Keep the full path"],
   ["RequireToken", "Needs a token"], ["RequireApiKey", "Needs an API key"]];
 
+const norm = s => s == null ? "" : String(s);
+
+/** What changed in one file. */
+export function diffBlock(h, name, before, after) {
+  return h("div", { class: "diff" }, h("h3", { class: "diff-file" }, h("code", { text: name })),
+    ...shortDiff(diffLines(norm(before), norm(after))).map(l => {
+      if (l.kind === "gap") return h("div", { class: "diff-line diff-gap", text: "… " + l.count + " equal lines" });
+      const sign = l.kind === "added" ? "+ " : l.kind === "removed" ? "- " : "  ";
+      return h("div", { class: "diff-line diff-" + l.kind, text: sign + l.text });
+    }));
+}
+
 export function createEditor({ h, request, errorText, render, getData, reload, focus }) {
   let draft = null, form = null, note = "", problems = null, error = null, message = null, servicesError = null;
   let busy = false, waiting = null, waitMeta = null, waitTimer = null, waitSeq = 0, done = null;
   let armed = null, armedTimer = null, diffTimer = null, diffBox = null;
   let closedFiles = new Set(FILES), mapCache = { key: null }, epoch = 0;
 
-  const norm = s => s == null ? "" : String(s);
   function isOn() { const d = getData(); return !!(d && d.editing && d.editing.isOn); }
   function changedFiles() { return draft ? FILES.filter(f => norm(draft.files[f]) !== norm(draft.base.files[f])) : []; }
   function dirty() { return changedFiles().length > 0; }
@@ -236,24 +247,10 @@ export function createEditor({ h, request, errorText, render, getData, reload, f
     return out;
   }
 
-  function diffFor(before, after) {
-    if (before === after) return [];
-    try { return shortDiff(diffLines(before, after)) || []; } catch (e) { return []; }
-  }
   function diffContent() {
     const changed = changedFiles();
     if (!changed.length) return [h("p", { class: "muted", text: "Nothing is changed." })];
-    const out = [];
-    for (const name of changed) {
-      const lines = diffFor(norm(draft.base.files[name]), norm(draft.files[name]));
-      out.push(h("div", { class: "diff" }, h("h3", { class: "diff-file" }, h("code", { text: name })),
-        ...lines.map(l => {
-          if (l.kind === "gap") return h("div", { class: "diff-line diff-gap", text: "… " + l.count + " equal lines" });
-          const sign = l.kind === "added" ? "+ " : l.kind === "removed" ? "- " : "  ";
-          return h("div", { class: "diff-line diff-" + l.kind, text: sign + l.text });
-        })));
-    }
-    return out;
+    return changed.map(name => diffBlock(h, name, draft.base.files[name], draft.files[name]));
   }
   function updateDiff() { if (diffBox && diffBox.isConnected) diffBox.replaceChildren(...diffContent()); }
   function queueDiff() {

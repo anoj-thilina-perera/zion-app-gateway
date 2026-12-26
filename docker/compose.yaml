@@ -12,7 +12,7 @@ services:
       Gateway__TrustedProxies__0: 172.28.0.200
       Gateway__RoutesFolder: /data/routes
       Gateway__RoutesCopyFolder: /data/copy
-    # Your own settings, one per line, such as Gateway__AdminKeys__0=<hash>.
+    # Your own settings, one per line, such as Gateway__AdminKeys__anna=<hash>.
     env_file:
       - path: gateway.env
         required: false

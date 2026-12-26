@@ -119,9 +119,9 @@ public sealed class AdminAccess
             : (StatusCodes.Status403Forbidden, "Without an admin key, editing works only on localhost.");
     }
 
-    /// <summary>For the log: the place of the key in the settings, never the key.</summary>
+    /// <summary>For the logs: the place of the key in the settings, which may be a name. Never the key.</summary>
     public string Who(HttpContext context) =>
-        _places.TryGetValue(ApiKey.Hash(context.Request.Headers[KeyHeader].ToString()), out var place) ? $"admin key {place}" : "nobody signed in";
+        _places.TryGetValue(ApiKey.Hash(context.Request.Headers[KeyHeader].ToString()), out var place) ? $"admin key {place}" : "somebody without a key";
 
     private static bool IsLocal(string host) =>
         host.Equals("localhost", StringComparison.OrdinalIgnoreCase)

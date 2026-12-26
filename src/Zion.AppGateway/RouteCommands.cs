@@ -25,6 +25,7 @@ public static class RouteCommands
 
         var publisher = new RoutePublisher(
             routes, configuration, checks, () => routes.Loaded.Problems.Count == 0 ? checks.Read(configuration, []).Routes : []);
+        var who = $"command line, {Environment.UserName} on {Environment.MachineName}";
         var words = args.Skip(1).TakeWhile(word => !word.StartsWith("--", StringComparison.Ordinal)).ToArray();
         try
         {
@@ -35,10 +36,10 @@ public static class RouteCommands
                     return 0;
 
                 case (Publish, [var folder, ..]) when words.Length <= 2:
-                    return Report(publisher.Publish(RouteStore.ReadFiles(folder), words.ElementAtOrDefault(1)), routes, output);
+                    return Report(publisher.Publish(RouteStore.ReadFiles(folder), words.ElementAtOrDefault(1), who), routes, output);
 
                 case (Use, [var text]) when RouteStore.ParseName(text) is { } version:
-                    return Report(publisher.Use(version), routes, output);
+                    return Report(publisher.Use(version, who), routes, output);
 
                 default:
                     output.WriteLine($"""

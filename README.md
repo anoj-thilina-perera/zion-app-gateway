@@ -355,12 +355,12 @@ dotnet Zion.AppGateway.dll list-routes                        # lists all versio
 
 ## Admin page
 
-`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the API clients and the [published versions](#change-routes-without-a-deployment) with their files. It can also change them, as in [Edit on the page](#edit-on-the-page).
+`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the API clients, the [published versions](#change-routes-without-a-deployment) with their files, and the [audit log](#audit-log). It can also change services and routes, as in [Edit on the page](#edit-on-the-page).
 
 In Development it's open. Elsewhere it's off until you add a key:
 
 1. Create one with `dotnet run --project src/Zion.AppGateway -- new-key`. It prints the key and its hash.
-2. Add the hash to the app settings: `az webapp config appsettings set -g <group> -n <app> --settings Gateway__AdminKeys__0=<hash>`. A second person gets an own key in `Gateway__AdminKeys__1`.
+2. Add the hash to the app settings: `az webapp config appsettings set -g <group> -n <app> --settings Gateway__AdminKeys__anna=<hash>`. Use the name of the person instead of `anna`, and give everybody an own key. The [audit log](#audit-log) shows that name.
 3. Open `https://<gateway>/gateway/admin` and enter the key.
 
 - **The key** stays in the memory of the page, so you enter it again after a reload. It's never in a cookie, because in path mode the apps behind the gateway could use that.
@@ -403,9 +403,19 @@ The Free plan (F1) has only one host name, so editing isn't possible there.
 - **Services have a form.** Routes, redirect rules, API clients, CORS rules and mock responses are edited as text. The form writes `services.json` again, so comments in it get lost. Editing it as text keeps them.
 - **The draft is only in the memory of the page.** It's gone after a reload or "Lock". The page asks first.
 - **App settings** still override values in the files.
-- **The log** says which key published a version, by its number in `Gateway:AdminKeys`.
+- **Who did it:** every publish and every switch to another version is in the [audit log](#audit-log).
 
 To try it on your own computer, make an empty folder, run `dotnet run --project src/Zion.AppGateway -- --Gateway:RoutesFolder=<full path>` and open `http://localhost:5080/gateway/admin`. In Development it needs no key and no host name, and without a key it works only on that computer.
+
+### Audit log
+
+The view "Audit log" shows who published a version or switched to another one, when, the note, and which services and routes were added, changed or removed. "Show lines" compares the files line by line. It works on every admin page as soon as `Gateway:RoutesFolder` is set, also when editing is off.
+
+- **Who:** the name of the admin key in the settings, such as `anna` for `Gateway__AdminKeys__anna`. For the commands it's the user name and the name of the computer. If two people share a key, the log can't tell them apart.
+- **What is recorded:** only changes of the version in use. Checks, refused versions and views aren't.
+- **Where:** one small file per change in the folder `audit` next to the versions. When it can't be written, nothing is published. The gateway never deletes or changes these files.
+- **What isn't covered:** whoever can write to the folder can also change the records, or replace files there without a record. Changes of app settings, such as a new admin key, aren't in it either. For a second copy outside of the folder, keep the gateway's own log: it has a line for every change made on the page.
+- **Older changes:** versions that were published before this feature are in the view "Versions" only.
 
 ## Monitoring
 
@@ -455,7 +465,7 @@ You need Docker with Compose 2.24 or newer, a DNS name that points to the comput
 2. Start both: `docker compose -f docker/compose.yaml up -d --build`
 3. Open `https://gateway.example.com/healthz`.
 
-- **Settings:** write them into a new file `docker/gateway.env`, one per line, for example `Gateway__AdminKeys__0=<hash>` for the [admin page](#admin-page). Then run the start command again. Git ignores both files.
+- **Settings:** write them into a new file `docker/gateway.env`, one per line, for example `Gateway__AdminKeys__anna=<hash>` for the [admin page](#admin-page). Then run the start command again. Git ignores both files.
 - **Your own services:** the image holds the services and routes of this repo. To change them without a new image, publish a folder with the three files, as in [Change routes without a deployment](#change-routes-without-a-deployment). The setting `Gateway__RoutesFolder` is already there, and `use-routes` and `list-routes` work the same way:
 
   ```bash

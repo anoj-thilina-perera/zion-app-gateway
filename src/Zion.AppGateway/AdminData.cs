@@ -97,6 +97,21 @@ public sealed class AdminData(
         }
     }
 
+    /// <summary>Who published or chose a version, the newest first.</summary>
+    /// <param name="olderThan">The last record the page has, to get the ones after it.</param>
+    /// <exception cref="IOException">The storage can't be read.</exception>
+    public object Audit(string? olderThan)
+    {
+        if (stored is null)
+        {
+            return new { IsOn = false };
+        }
+
+        stored.Store.ThrowWhenGone();
+        var page = stored.Store.Audit.Read(olderThan, count: 50);
+        return new { IsOn = true, page.Entries, page.HasMore };
+    }
+
     private object RouteOf(RouteConfig route) => new
     {
         Id = route.RouteId,

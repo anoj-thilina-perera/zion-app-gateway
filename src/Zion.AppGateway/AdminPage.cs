@@ -3,8 +3,9 @@ using System.Reflection;
 namespace Zion.AppGateway;
 
 /// <summary>
-/// The admin page at /gateway/admin. <see cref="AdminEditing"/> has the part that changes something. Its files are inside the program, and only the data needs the key,
-/// so the page can ask for it. Routes can't have a path under /gateway.
+/// The admin page at /gateway/admin. Its files are inside the program, and only the data needs the key,
+/// so the page can ask for it. Routes can't have a path under /gateway. <see cref="AdminEditing"/> has
+/// the part that changes something.
 /// </summary>
 public static class AdminPage
 {
@@ -27,6 +28,7 @@ public static class AdminPage
         ["admin.js"] = ("text/javascript", Read("admin.js")),
         ["editor.js"] = ("text/javascript", Read("editor.js")),
         ["draft.js"] = ("text/javascript", Read("draft.js")),
+        ["audit.js"] = ("text/javascript", Read("audit.js")),
     };
 
     /// <summary>
@@ -107,11 +109,15 @@ public static class AdminPage
         {
             "data" => Results.Json(data.Overview()),
             "versions" => await FromStorageAsync(() => Results.Json(data.Versions())),
+            "audit" => await AuditAsync(data, context.Request.Query["before"]),
             _ when path.StartsWith(VersionPath, StringComparison.Ordinal) =>
                 await FromStorageAsync(() => data.Version(path[VersionPath.Length..]) is { } found ? Results.Json(found) : NoSuchVersion),
             _ => Results.NotFound(),
         };
     }
+
+    private static Task<IResult> AuditAsync(AdminData data, string? olderThan) =>
+        FromStorageAsync(() => Results.Json(data.Audit(olderThan)));
 
     private static void Protect(IHeaderDictionary headers)
     {
