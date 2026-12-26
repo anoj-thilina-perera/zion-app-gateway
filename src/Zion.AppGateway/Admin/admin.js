@@ -9,7 +9,50 @@ const VIEWS = [["overview", "Overview"], ["services", "Services"], ["routes", "R
 const ENVS = [["all", "All"], ["dev", "dev"], ["qa", "qa"]];
 let key = null, data = null, authed = false, fatal = null, signinError = "", pendingFocus = null;
 let view = readView(), filter = "", env = "all", showServiceRoutes = false, updatedAt = null, lastFetchAt = 0, stale = false, loading = false;
+let theme = readTheme();
+applyTheme(theme);
 let vstate = { data: null, error: null, loading: false }, fileState = {}, openVersion = null, openDetails = new Set(), session = 0, submitSeq = 0;
+
+function readTheme() { try { return localStorage.getItem("zion-gw-theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } }
+function applyTheme(t) { document.documentElement.setAttribute("data-theme", t); }
+function toggleTheme() {
+  theme = theme === "light" ? "dark" : "light";
+  applyTheme(theme);
+  try { localStorage.setItem("zion-gw-theme", theme); } catch (e) { /* ignore */ }
+  pendingFocus = "theme";
+  render();
+}
+function svgEl(tag, attrs) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+function icon(nodes, viewBox) {
+  const s = svgEl("svg", { viewBox: viewBox || "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  for (const [tag, attrs] of nodes) s.appendChild(svgEl(tag, attrs));
+  return s;
+}
+function brandLogo(large) {
+  return h("div", { class: large ? "brand-logo lg" : "brand-logo", "aria-hidden": "true" },
+    icon([["path", { d: "M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z" }], ["path", { d: "M8.5 9h7l-7 6h7" }]]));
+}
+const NAV_ICONS = {
+  overview: () => icon([["rect", { x: 3, y: 3, width: 7, height: 7, rx: 1 }], ["rect", { x: 14, y: 3, width: 7, height: 7, rx: 1 }], ["rect", { x: 14, y: 14, width: 7, height: 7, rx: 1 }], ["rect", { x: 3, y: 14, width: 7, height: 7, rx: 1 }]]),
+  services: () => icon([["path", { d: "M12 2L2 7l10 5 10-5-10-5z" }], ["path", { d: "M2 17l10 5 10-5" }], ["path", { d: "M2 12l10 5 10-5" }]]),
+  routes: () => icon([["circle", { cx: 6, cy: 6, r: 3 }], ["circle", { cx: 18, cy: 18, r: 3 }], ["path", { d: "M8.6 8.6L15.4 15.4" }], ["circle", { cx: 18, cy: 6, r: 3 }], ["path", { d: "M8.6 6H15" }]]),
+  clients: () => icon([["path", { d: "M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" }]]),
+  requests: () => icon([["polyline", { points: "22 12 18 12 15 21 9 3 6 12 2 12" }]]),
+  versions: () => icon([["path", { d: "M12 20V10" }], ["path", { d: "M18 20V4" }], ["path", { d: "M6 20v-4" }]]),
+  audit: () => icon([["path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }], ["polyline", { points: "14 2 14 8 20 8" }], ["line", { x1: 16, y1: 13, x2: 8, y2: 13 }], ["line", { x1: 16, y1: 17, x2: 8, y2: 17 }]]),
+  changes: () => icon([["path", { d: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" }], ["path", { d: "M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" }]])
+};
+function themeIcon() {
+  if (theme === "light") return icon([["path", { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" }]]);
+  return icon([["circle", { cx: 12, cy: 12, r: 5 }], ["line", { x1: 12, y1: 1, x2: 12, y2: 3 }], ["line", { x1: 12, y1: 21, x2: 12, y2: 23 }], ["line", { x1: 4.22, y1: 4.22, x2: 5.64, y2: 5.64 }], ["line", { x1: 18.36, y1: 18.36, x2: 19.78, y2: 19.78 }], ["line", { x1: 1, y1: 12, x2: 3, y2: 12 }], ["line", { x1: 21, y1: 12, x2: 23, y2: 12 }], ["line", { x1: 4.22, y1: 19.78, x2: 5.64, y2: 18.36 }], ["line", { x1: 18.36, y1: 5.64, x2: 19.78, y2: 4.22 }]]);
+}
+function refreshIcon() {
+  return icon([["polyline", { points: "23 4 23 10 17 10" }], ["path", { d: "M20.49 15a9 9 0 1 1-2.12-9.36L23 10" }]]);
+}
 
 function readView() { const v = location.hash.replace(/^#/, ""); return VIEWS.some(([id]) => id === v) ? v : "overview"; }
 function activeView() { return view === "changes" && !editor.isOn() ? "overview" : view; }
@@ -74,9 +117,16 @@ function badgeList(dev, qa) {
   for (const x of b) if (!a.includes(x)) out.push(x + " (qa)");
   return out;
 }
+function badgeClass(t) {
+  if (t.startsWith("Turned off")) return "badge badge-red";
+  if (t.startsWith("Token") || t.startsWith("CORS")) return "badge badge-blue";
+  if (t.startsWith("API key") || t.startsWith("Split")) return "badge badge-amber";
+  if (t.startsWith("Cache")) return "badge badge-purple";
+  return "badge";
+}
 function rulesTd(labels) {
   const td = h("td");
-  if (labels.length) td.append(h("div", { class: "badges" }, ...labels.map(t => h("span", { class: "badge", text: t }))));
+  if (labels.length) td.append(h("div", { class: "badges" }, ...labels.map(t => h("span", { class: badgeClass(t), text: t }))));
   return td;
 }
 function backendRow(b) {
@@ -101,8 +151,11 @@ function backendCell(r) {
 function th(text, numeric) { return h("th", { scope: "col", class: numeric ? "num" : null, text }); }
 function emptyRow(cols, text) { return h("tr", {}, h("td", { class: "empty", colspan: cols, text })); }
 function wrapTable(table) { return h("div", { class: "table-wrap" }, table); }
-function card(title, big, sub) {
-  return h("section", { class: "card" }, h("h2", { text: title }), h("p", { class: "big", text: big }), sub ? h("p", { class: "sub", text: sub }) : null);
+function card(title, big, sub, kpiIcon) {
+  return h("section", { class: "card" },
+    h("div", { class: "kpi-head" }, h("h2", { text: title }), kpiIcon ? h("span", { class: "kpi-icon" }, kpiIcon) : null),
+    h("p", { class: "big", text: big }),
+    sub ? h("p", { class: "sub", text: sub }) : null);
 }
 
 async function request(path, body) {
@@ -148,10 +201,10 @@ function overview() {
   const healthy = allBe.filter(b => b.health === "healthy").length, unhealthy = allBe.filter(b => b.health === "unhealthy").length, unknown = allBe.length - healthy - unhealthy;
   const total = agg(data.traffic || []);
   const cards = h("div", { class: "cards" },
-    card("Services", String(services.length)),
-    card("Routes", String(routes.length), count(redirects.length, "redirect", "redirects")),
-    card("Backends", healthy + " / " + allBe.length, unhealthy + " unhealthy, " + unknown + " not used yet"),
-    card("Requests in 15 minutes", String(total.requests), total.failed + " failed"));
+    card("Services", String(services.length), null, NAV_ICONS.services()),
+    card("Routes", String(routes.length), count(redirects.length, "redirect", "redirects"), NAV_ICONS.routes()),
+    card("Backends", healthy + " / " + allBe.length, unhealthy + " unhealthy, " + unknown + " not used yet", icon([["rect", { x: 2, y: 2, width: 20, height: 8, rx: 2 }], ["rect", { x: 2, y: 14, width: 20, height: 8, rx: 2 }], ["line", { x1: 6, y1: 6, x2: 6.01, y2: 6 }], ["line", { x1: 6, y1: 18, x2: 6.01, y2: 18 }]])),
+    card("Requests in 15 minutes", String(total.requests), total.failed + " failed", NAV_ICONS.requests()));
   const hosts = data.hosts || {};
   const hd = hosts.dev == null || hosts.dev === "" ? null : hosts.dev, hq = hosts.qa == null || hosts.qa === "" ? null : hosts.qa;
   const mode = hd == null && hq == null ? "Path (/dev/..., /qa/...)" : [hd, hq].filter(v => v != null).map(v => Array.isArray(v) ? v.join(", ") : String(v)).join(", ");
@@ -321,13 +374,17 @@ function viewContent() {
 }
 function appView() {
   const nav = VIEWS.filter(([id]) => id !== "changes" || editor.isOn()).map(([id, label]) => {
-    const count = navCount(id), active = id === activeView();
+    const count = navCount(id), active = id === activeView(), navIcon = NAV_ICONS[id] ? NAV_ICONS[id]() : null;
     return h("li", {}, h("a", { href: "#" + id, class: active ? "nav-link active" : "nav-link", "aria-current": active ? "page" : null, "data-focus": "nav-" + id },
-      h("span", { text: label }), count == null ? null : h("span", { class: "count", text: String(count) })));
+      h("span", { class: "nav-link-left" }, navIcon, h("span", { text: label })),
+      count == null ? null : h("span", { class: "count", text: String(count) })));
   });
   const sidebar = h("aside", { class: "sidebar" },
-    h("p", { class: "brand", text: "Zion App Gateway" }),
-    h("p", { class: "env", text: data.environment || "" }),
+    h("div", { class: "brand-box" },
+      brandLogo(false),
+      h("div", {},
+        h("p", { class: "brand", text: "Zion App Gateway" }),
+        h("p", { class: "env" }, data.environment ? h("span", { class: "dot healthy", "aria-hidden": "true" }) : null, h("span", { text: data.environment || "" })))),
     h("nav", { "aria-label": "Views" }, h("ul", { class: "nav-list" }, ...nav)));
   const filterBy = activeView() === "requests" ? "Filter by path or reference" : "Filter by name or path";
   const hasFilter = ["services", "routes", "clients", "requests"].includes(activeView());
@@ -339,8 +396,9 @@ function appView() {
       h("label", { class: "sr-only", for: "env", text: "Environment" }),
       h("select", { id: "env", "data-focus": "env", onchange: e => { env = e.target.value; render(); } },
         ...ENVS.map(([v, label]) => h("option", { value: v, selected: env === v, text: label })))],
-      h("span", { class: "updated", text: "Updated " + fmtTime(updatedAt) }),
-      h("button", { type: "button", "data-focus": "refresh", text: "Refresh", onclick: onRefresh }),
+      h("span", { class: "updated" }, h("span", { class: stale ? "dot unhealthy" : "dot healthy", "aria-hidden": "true" }), h("span", { text: "Updated " + fmtTime(updatedAt) })),
+      h("button", { type: "button", "data-focus": "theme", title: theme === "light" ? "Switch to gray dark theme" : "Switch to light theme", onclick: toggleTheme }, themeIcon(), h("span", { text: theme === "light" ? "Dark" : "Light" })),
+      h("button", { type: "button", "data-focus": "refresh", onclick: onRefresh }, refreshIcon(), h("span", { text: "Refresh" })),
       key !== null ? editor.lockButton(lock) : null));
   const main = h("main", { id: "main", class: "main" }, ...banners(), viewContent());
   return h("div", { class: "layout" }, sidebar, h("div", { class: "content" }, top, main));
@@ -349,7 +407,9 @@ function appView() {
 function signinView() {
   return h("main", { class: "signin" },
     h("section", { class: "card signin-card" },
+      brandLogo(true),
       h("h1", { text: "Zion App Gateway" }),
+      h("p", { class: "signin-sub", text: "Enter your admin key to manage routes, services, and traffic." }),
       h("form", { autocomplete: "off", onsubmit: submitKey },
         h("label", { for: "key", text: "Admin key" }),
         h("input", { id: "key", name: "key", type: "password", autocomplete: "off", "data-focus": "key" }),

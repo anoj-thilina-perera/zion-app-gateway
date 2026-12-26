@@ -288,28 +288,58 @@ static async Task WriteErrorPageAsync(HttpContext context, Exception? exception,
         ? $"{exception.GetType().Name}: {exception.Message}"
         : null;
     var statusLink = statusCode is >= 500 and < 600
-        ? """<p><a href="/gateway/status">Backend status</a></p>"""
+        ? """<div class="actions"><a class="btn" href="/gateway/status">Backend status</a></div>"""
         : "";
     var detailHtml = string.IsNullOrEmpty(detail)
         ? ""
-        : $"<p><code>{WebUtility.HtmlEncode(detail)}</code></p>";
+        : $"<p class=\"detail\"><code>{WebUtility.HtmlEncode(detail)}</code></p>";
     await context.Response.WriteAsync($$"""
         <!doctype html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>{{title}}</title>
         <style>
-          body { font-family: system-ui, sans-serif; margin: 0; padding: 3rem 1.5rem; background: #f6f7f9; color: #1c2430; }
-          main { max-width: 40rem; margin: 0 auto; background: #fff; border: 1px solid #dde1e6; border-radius: 8px; padding: 1.5rem 1.75rem; }
-          h1 { font-size: 1.25rem; margin-top: 0; }
-          code { font-size: .85rem; color: #5b6472; word-break: break-word; }
-          p { line-height: 1.5; }
-          a { color: #0b63c5; }
+          :root {
+            color-scheme: dark;
+            --bg: #18191d; --panel: #252830; --input: #1b1d22; --border: rgba(255,255,255,.14);
+            --text: #f3f4f6; --muted: #a1a7b3; --red: #fb7185; --red-bg: rgba(244,63,94,.14); --red-bd: rgba(244,63,94,.3);
+            --btn: #3b82f6; --btn-hover: #2563eb; --shadow: 0 10px 30px rgba(0,0,0,.38);
+          }
+          @media (prefers-color-scheme: light) {
+            :root {
+              color-scheme: light;
+              --bg: #f3f4f6; --panel: #ffffff; --input: #f9fafb; --border: #d1d5db;
+              --text: #111827; --muted: #4b5563; --red: #be123c; --red-bg: #fff1f2; --red-bd: #fecdd3;
+              --btn: #2563eb; --btn-hover: #1d4ed8; --shadow: 0 10px 25px rgba(17,24,39,.08);
+            }
+          }
+          * { box-sizing: border-box; }
+          body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+          main { width: min(32rem, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 1.75rem; box-shadow: var(--shadow); }
+          .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 1rem; }
+          .code { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; background: var(--red-bg); border: 1px solid var(--red-bd); color: var(--red); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 600; }
+          .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, #0ea5e9, #4f46e5); display: grid; place-items: center; color: #fff; flex-shrink: 0; }
+          .logo svg { width: 16px; height: 16px; }
+          h1 { font-size: 1.3rem; font-weight: 700; margin: 0 0 .4rem; }
+          .msg { color: var(--muted); margin: 0 0 1rem; }
+          .meta { background: var(--input); border: 1px solid var(--border); border-radius: 10px; padding: .75rem .9rem; display: flex; flex-direction: column; gap: .35rem; font-size: 12.5px; }
+          .meta p { margin: 0; color: var(--muted); }
+          .detail { margin: .85rem 0 0; color: var(--red); font-size: 12.5px; }
+          code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--text); word-break: break-word; }
+          .actions { margin-top: 1.15rem; }
+          .btn { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 8px; background: var(--btn); color: #fff; text-decoration: none; font-size: 13px; font-weight: 600; }
+          .btn:hover { background: var(--btn-hover); }
         </style></head>
         <body><main>
+          <div class="head">
+            <span class="code">HTTP {{statusCode}}</span>
+            <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z"/><path d="M8.5 9h7l-7 6h7"/></svg></div>
+          </div>
           <h1>{{title}}</h1>
-          <p>{{message}}</p>
-          <p><code>{{WebUtility.HtmlEncode(context.Request.Path)}}</code></p>
-          <p>Reference: <code>{{WebUtility.HtmlEncode(context.TraceIdentifier)}}</code></p>
+          <p class="msg">{{message}}</p>
+          <div class="meta">
+            <p>Path: <code>{{WebUtility.HtmlEncode(context.Request.Path)}}</code></p>
+            <p>Reference: <code>{{WebUtility.HtmlEncode(context.TraceIdentifier)}}</code></p>
+          </div>
           {{detailHtml}}
           {{statusLink}}
         </main></body></html>

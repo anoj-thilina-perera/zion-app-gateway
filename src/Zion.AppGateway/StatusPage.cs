@@ -25,37 +25,96 @@ public static class StatusPage
         var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
         var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
 
+        var totalDestinations = clusters.Sum(c => c.DestinationsState.AllDestinations.Count);
+        var healthyDestinations = clusters.Sum(c => c.DestinationsState.AllDestinations.Count(d => Health(d.Health) == DestinationHealth.Healthy));
+        var hasUnhealthy = clusters.Any(c => c.DestinationsState.AllDestinations.Any(d => Health(d.Health) == DestinationHealth.Unhealthy));
+        var overallCss = totalDestinations == 0 || hasUnhealthy ? "bad" : "ok";
+        var overallText = totalDestinations == 0
+            ? "No backends configured"
+            : $"{healthyDestinations} / {totalDestinations} Backends Healthy";
+
         var html = new StringBuilder();
         html.Append($$"""
             <!doctype html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
             <title>Gateway status</title>
             <style>
-              body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem 1.25rem; background: #f6f7f9; color: #1c2430; }
-              main { max-width: 60rem; margin: 0 auto; }
-              h1 { font-size: 1.35rem; }
-              h2 { font-size: 1.05rem; margin-top: 2rem; }
-              table { border-collapse: collapse; width: 100%; background: #fff; font-size: .9rem; }
-              th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid #e3e7ec; }
-              th { background: #eef1f5; font-weight: 600; }
-              code { font-size: .85rem; }
-              .ok { color: #1a7f4b; } .bad { color: #b3261e; } .unknown { color: #7a6a00; }
-              .meta { color: #5b6472; font-size: .88rem; }
-              @media (max-width: 600px) { table { font-size: .8rem; } td, th { padding: .4rem .35rem; } }
+              :root {
+                color-scheme: dark;
+                --bg: #18191d; --panel: #252830; --panel-hover: #2c303a; --subtle: rgba(255,255,255,.04);
+                --border: rgba(255,255,255,.09); --border-strong: rgba(255,255,255,.16);
+                --text: #f3f4f6; --muted: #a1a7b3; --accent: #38bdf8;
+                --ok: #34d399; --ok-bg: rgba(16,185,129,.14); --ok-bd: rgba(16,185,129,.3);
+                --bad: #fb7185; --bad-bg: rgba(244,63,94,.14); --bad-bd: rgba(244,63,94,.3);
+                --unk: #fbbf24; --unk-bg: rgba(245,158,11,.14); --unk-bd: rgba(245,158,11,.3);
+                --shadow: 0 1px 3px rgba(0,0,0,.28);
+              }
+              @media (prefers-color-scheme: light) {
+                :root {
+                  color-scheme: light;
+                  --bg: #f3f4f6; --panel: #ffffff; --panel-hover: #f9fafb; --subtle: #f3f4f6;
+                  --border: #e5e7eb; --border-strong: #d1d5db;
+                  --text: #111827; --muted: #4b5563; --accent: #0284c7;
+                  --ok: #047857; --ok-bg: #ecfdf5; --ok-bd: #a7f3d0;
+                  --bad: #be123c; --bad-bg: #fff1f2; --bad-bd: #fecdd3;
+                  --unk: #b45309; --unk-bg: #fffbeb; --unk-bd: #fde68a;
+                  --shadow: 0 1px 2px rgba(17,24,39,.05);
+                }
+              }
+              * { box-sizing: border-box; }
+              body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 2rem 1.25rem 3.5rem; background: var(--bg); color: var(--text); font-size: 13.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+              main { max-width: 64rem; margin: 0 auto; }
+              h1 { font-size: 1.25rem; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+              h2 { font-size: .95rem; font-weight: 600; margin: 0; }
+              .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.15rem 1.35rem; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 1rem; }
+              .hero-left { display: flex; align-items: center; gap: .85rem; }
+              .logo { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #4f46e5); display: grid; place-items: center; color: #fff; flex-shrink: 0; box-shadow: 0 4px 12px rgba(37,99,235,.25); }
+              .logo svg { width: 20px; height: 20px; }
+              .meta-pills { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
+              .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
+              .pill strong { color: var(--text); font-weight: 600; }
+              .pill.ok { background: var(--ok-bg); border-color: var(--ok-bd); color: var(--ok); font-weight: 600; }
+              .pill.bad { background: var(--bad-bg); border-color: var(--bad-bd); color: var(--bad); font-weight: 600; }
+              .banner { padding: .85rem 1rem; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); margin-bottom: 1rem; font-size: 13px; }
+              .banner.bad { border-color: var(--bad-bd); background: var(--bad-bg); color: var(--bad); }
+              .table-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); margin-bottom: 1.25rem; }
+              .table-head { padding: .8rem 1rem; border-bottom: 1px solid var(--border); background: var(--subtle); }
+              .table-scroll { overflow-x: auto; }
+              table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 13px; }
+              th, td { text-align: left; padding: .65rem .9rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+              th { background: var(--subtle); color: var(--muted); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+              tbody tr:last-child td { border-bottom: 0; }
+              tbody tr:hover { background: var(--panel-hover); }
+              code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+              .ok { color: var(--ok); font-weight: 500; } .bad { color: var(--bad); font-weight: 500; } .unknown { color: var(--unk); }
+              .meta { color: var(--muted); font-size: 12.5px; margin: .25rem 0 0; }
+              .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: currentColor; }
+              @media (max-width: 600px) { body { padding: 1rem .75rem 2.5rem; } td, th { padding: .5rem .6rem; } }
             </style></head>
             <body><main>
-            <h1>Gateway status</h1>
-            <p class="meta">Environment: {{WebUtility.HtmlEncode(env.EnvironmentName)}} ·
-              Mode: {{Mode(config)}} ·
-              Token checks: {{TokenSummary(tokenAuth, routes)}} ·
-              Backend timeout: {{config["Gateway:BackendTimeout"] ?? "default"}}</p>
+            <div class="hero">
+              <div class="hero-left">
+                <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z"/><path d="M8.5 9h7l-7 6h7"/></svg></div>
+                <div>
+                  <h1>Gateway status</h1>
+                  <p class="meta">Zion App Gateway live health &amp; routing overview</p>
+                </div>
+              </div>
+              <span class="pill {{overallCss}}"><span class="dot" aria-hidden="true"></span> {{WebUtility.HtmlEncode(overallText)}}</span>
+            </div>
+            <div class="meta-pills">
+              <span class="pill">Environment: <strong>{{WebUtility.HtmlEncode(env.EnvironmentName)}}</strong></span>
+              <span class="pill">Mode: <strong>{{Mode(config)}}</strong></span>
+              <span class="pill">Token checks: <strong>{{TokenSummary(tokenAuth, routes)}}</strong></span>
+              <span class="pill">Backend timeout: <strong>{{config["Gateway:BackendTimeout"] ?? "default"}}</strong></span>
+            </div>
             <!-- Auth: {{(tokenAuth.IsEnabled ? "on" : "off")}} -->
             """);
 
         if (state.Refused is { } refused)
         {
             html.Append($$"""
-                <p class="bad"><strong>The last configuration change was refused</strong> ({{refused.At.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC), so the gateway still uses the one from {{state.InUseSince.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC. The gateway's log says why.</p>
+                <div class="banner bad"><strong>The last configuration change was refused</strong> ({{refused.At.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC), so the gateway still uses the one from {{state.InUseSince.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC. The gateway's log says why.
                 """);
             if (env.IsDevelopment())
             {
@@ -67,11 +126,13 @@ public static class StatusPage
 
                 html.Append("</ul>");
             }
+
+            html.Append("</div>");
         }
         else
         {
             html.Append($$"""
-                <p class="meta">Configuration in use since {{state.InUseSince.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC.</p>
+                <p class="meta" style="margin-bottom:.75rem;">Configuration in use since {{state.InUseSince.UtcDateTime:yyyy-MM-dd HH:mm:ss}} UTC.</p>
                 """);
         }
 
@@ -83,11 +144,13 @@ public static class StatusPage
                 RoutesFrom.Copy => $"the gateway's own copy of version {files.Version}, because it couldn't use the storage when it started",
                 _ => "the deployed ones, because nothing was published yet",
             };
-            html.Append($"""<p class="meta">Route files: {WebUtility.HtmlEncode(from)}.</p>""");
+            html.Append($"""<p class="meta" style="margin-bottom:1rem;">Route files: {WebUtility.HtmlEncode(from)}.</p>""");
         }
 
         html.Append("""
-            <h2>Backends</h2>
+            <div class="table-card">
+            <div class="table-head"><h2>Backends</h2></div>
+            <div class="table-scroll">
             <table><thead><tr><th>Cluster</th><th>Backend</th><th>Health</th></tr></thead><tbody>
             """);
 
@@ -123,9 +186,11 @@ public static class StatusPage
         }
 
         html.Append("""
-            </tbody></table>
+            </tbody></table></div></div>
 
-            <h2>Routes</h2>
+            <div class="table-card">
+            <div class="table-head"><h2>Routes</h2></div>
+            <div class="table-scroll">
             <table><thead><tr><th>Route</th><th>Path</th><th>Host</th><th>Cluster</th><th>Token</th><th>API key</th><th>CORS</th><th>Cache</th></tr></thead><tbody>
             """);
 
@@ -171,13 +236,15 @@ public static class StatusPage
         }
 
         html.Append("""
-            </tbody></table>
+            </tbody></table></div></div>
             """);
 
         if (redirects.Count > 0)
         {
             html.Append("""
-                <h2>Redirects</h2>
+                <div class="table-card">
+                <div class="table-head"><h2>Redirects</h2></div>
+                <div class="table-scroll">
                 <table><thead><tr><th>Redirect</th><th>Path</th><th>Host</th><th>Target</th><th>Status</th></tr></thead><tbody>
                 """);
 
@@ -193,26 +260,25 @@ public static class StatusPage
             }
 
             html.Append("""
-                </tbody></table>
+                </tbody></table></div></div>
                 """);
         }
 
         if (config.GetValue("Gateway:ShowTraffic", env.IsDevelopment()))
         {
-            html.Append("""
-                <h2>Traffic, last 15 minutes</h2>
-                """);
-
             var rows = traffic.Rows();
             if (rows.Count == 0)
             {
                 html.Append("""
-                    <p class="meta">No requests yet.</p>
+                    <div class="banner"><h2>Traffic, last 15 minutes</h2><p class="meta">No requests yet.</p></div>
                     """);
             }
             else
             {
                 html.Append("""
+                    <div class="table-card">
+                    <div class="table-head"><h2>Traffic, last 15 minutes</h2></div>
+                    <div class="table-scroll">
                     <table><thead><tr><th>Route</th><th>Answered by</th><th>Requests</th><th>401/403</th><th>429</th><th>5xx</th><th>p50</th><th>p95</th><th>p99</th></tr></thead><tbody>
                     """);
 
@@ -235,7 +301,7 @@ public static class StatusPage
                 }
 
                 html.Append("""
-                    </tbody></table>
+                    </tbody></table></div></div>
                     """);
             }
         }
@@ -243,7 +309,9 @@ public static class StatusPage
         if (env.IsDevelopment() && clients.All.Count > 0)
         {
             html.Append("""
-                <h2>Clients</h2>
+                <div class="table-card">
+                <div class="table-head"><h2>Clients</h2></div>
+                <div class="table-scroll">
                 <table><thead><tr><th>Client</th><th>Environment</th><th>Routes</th><th>This minute</th><th>Today</th></tr></thead><tbody>
                 """);
 
@@ -262,7 +330,7 @@ public static class StatusPage
             }
 
             html.Append("""
-                </tbody></table>
+                </tbody></table></div></div>
                 """);
         }
 
