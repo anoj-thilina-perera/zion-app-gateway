@@ -13,7 +13,12 @@ let theme = readTheme();
 applyTheme(theme);
 let vstate = { data: null, error: null, loading: false }, fileState = {}, openVersion = null, openDetails = new Set(), session = 0, submitSeq = 0;
 
-function readTheme() { try { return localStorage.getItem("zion-gw-theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } }
+// The choice made with the button, or else the setting of the computer, like on the status and error pages.
+function readTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem("zion-gw-theme"); } catch (e) { /* ignore */ }
+  return saved === "light" || saved === "dark" ? saved : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
 function applyTheme(t) { document.documentElement.setAttribute("data-theme", t); }
 function toggleTheme() {
   theme = theme === "light" ? "dark" : "light";
@@ -383,7 +388,7 @@ function appView() {
       brandLogo(false),
       h("div", {},
         h("p", { class: "brand", text: "Zion App Gateway" }),
-        h("p", { class: "env" }, data.environment ? h("span", { class: "dot healthy", "aria-hidden": "true" }) : null, h("span", { text: data.environment || "" })))),
+        h("p", { class: "env", text: data.environment || "" }))),
     h("nav", { "aria-label": "Views" }, h("ul", { class: "nav-list" }, ...nav)));
   const filterBy = activeView() === "requests" ? "Filter by path or reference" : "Filter by name or path";
   const hasFilter = ["services", "routes", "clients", "requests"].includes(activeView());

@@ -7,7 +7,7 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 ### Added
 
 - `Gateway:EditOnSharedHost` allows editing on the admin page without a host name of its own, for a trial on the Free plan. It's off by default, and the page shows a warning while it's on.
-- The admin page has a light theme. The choice stays in the browser.
+- The admin page has a light theme. It follows the computer's setting until you choose one with the button.
 - A logo, and a new look for the admin page, the status page and the error page. The status page says at the top how many backends are healthy.
 
 ## [0.1.0] - 2026-12-26
