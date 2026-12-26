@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting.Internal;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Forwarder;
 using Yarp.ReverseProxy.Model;
@@ -218,7 +220,7 @@ public sealed class TrafficTests
         context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(route), null));
         context.Response.StatusCode = status;
 
-        TrafficRecorder.Record(context, traffic, TimeSpan.FromMinutes(5));
+        NewRecorder(traffic).Record(context, TimeSpan.FromMinutes(5), null);
 
         var row = Assert.Single(traffic.Rows());
         Assert.Equal(1, row.Requests);
@@ -276,6 +278,9 @@ public sealed class TrafficTests
         traffic.Add("api", "backend", 200, null);
         Assert.NotEmpty(traffic.Rows());
     }
+
+    private static TrafficRecorder NewRecorder(Traffic traffic) =>
+        new(traffic, new RecentRequests(NewClock(), 0), AdminAccess.From(new ConfigurationBuilder().Build(), new HostingEnvironment()));
 
     private static Clock NewClock() => new() { Now = Start };
 

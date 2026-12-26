@@ -367,7 +367,7 @@ dotnet Zion.AppGateway.dll list-routes                        # lists all versio
 
 ## Admin page
 
-`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the API clients, the [published versions](#change-routes-without-a-deployment) with their files, and the [audit log](#audit-log). It can also change services and routes, as in [Edit on the page](#edit-on-the-page).
+`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the [most recent requests](#recent-requests), the API clients, the [published versions](#change-routes-without-a-deployment) with their files, and the [audit log](#audit-log). It can also change services and routes, as in [Edit on the page](#edit-on-the-page).
 
 In Development it's open. Elsewhere it's off until you add a key:
 
@@ -419,6 +419,18 @@ The Free plan (F1) has only one host name, so editing isn't possible there.
 
 To try it on your own computer, make an empty folder, run `dotnet run --project src/Zion.AppGateway -- --Gateway:RoutesFolder=<full path>` and open `http://localhost:5080/gateway/admin`. In Development it needs no key and no host name, and without a key it works only on that computer.
 
+### Recent requests
+
+The view "Requests" shows the last requests of the gateway, so you can see why a call failed: the time, the path, the status, how long it took, the route, and who answered. "Details" adds the kind of error, the backend, the API client and two ids. You can filter by text, environment, status and time. Requests without a matching route are there too. A request shows up when it has ended, so an open WebSocket isn't there yet.
+
+- **Find one request:** the gateway's error page shows a reference. Paste it into the filter. The trace ID is the same in the log of the backend and in Application Insights, when they record it.
+- **What is never kept:** the query, headers, bodies, IP addresses, the names of users and the text of errors. In the path, `[hidden]` replaces parts that look like a secret or like personal data: e-mail addresses, GUIDs, long random texts, 7 or more digits in a row, and anything with `=` or `;`.
+- **What it can't recognize:** a name or another word, as in `/customers/anna`. If your paths have such data, turn the list off. The gateway's log has whole paths in any case.
+- **How long:** the last 1000 requests of the last 60 minutes, only in memory. A restart or "Clear list" empties it. Everybody with an admin key can see and clear the list, and the log says who cleared it.
+- **To change the number,** set `Gateway:RecentRequests` to a whole number from 0 to 5000. 0 turns the list off.
+- **One instance only:** with several gateway instances you see the requests of the one that answers. For all of them together, use Application Insights, see [Monitoring](#monitoring).
+- **What isn't in it:** the gateway's own pages, such as the admin page and `/healthz`, and everything on the [admin page's own host name](#its-own-host-name).
+
 ### Audit log
 
 The view "Audit log" shows who published a version or switched to another one, when, the note, and which services and routes were added, changed or removed. "Show lines" compares the files line by line. It works on every admin page as soon as `Gateway:RoutesFolder` is set, also when editing is off.
@@ -438,6 +450,8 @@ The gateway counts the requests of every route and measures how long they take. 
 - **p50, p95 and p99:** a p95 of 120 ms means that 95 of 100 requests took 120 ms or less. The times are estimates, up to about 12% off. WebSockets and event streams count as requests, but they have no time, because they stay open.
 - **Who can see it:** the page needs no login, so the table shows only in Development. Set `Gateway:ShowTraffic` to `true` to show it anywhere.
 - **One instance only:** every gateway instance counts for itself, and a restart starts at zero.
+
+To see single requests, use the view [Requests](#recent-requests) on the admin page.
 
 For all instances together and for a longer time, use Application Insights: add the app setting `APPLICATIONINSIGHTS_CONNECTION_STRING`. Then split the metric `http.server.request.duration` by `gateway.route` or `gateway.answered_by`.
 

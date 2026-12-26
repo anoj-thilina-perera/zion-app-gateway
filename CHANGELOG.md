@@ -11,6 +11,7 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 **Admin page**
 
 - Services and routes can be changed on the page: check them, publish them as a new version, and go back to an older one.
+- A list of the most recent requests, with filters, shows why a call failed. Queries, headers and IP addresses are never kept.
 - An audit log shows who published or chose a version, when, and what is different. It's in the folder of the versions.
 - An admin key can have a name in the settings, such as `Gateway__AdminKeys__anna`, which the audit log shows.
 - Editing needs a host name for the page (`Gateway:AdminHost`) and a folder for the versions (`Gateway:RoutesFolder`).

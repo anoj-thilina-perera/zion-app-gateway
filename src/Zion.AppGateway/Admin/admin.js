@@ -1,9 +1,10 @@
 import { createEditor } from "/gateway/admin/editor.js";
 import { createAudit } from "/gateway/admin/audit.js";
+import { createRequests } from "/gateway/admin/requests.js";
 "use strict";
 
 const BASE = "/gateway/admin", root = document.getElementById("app");
-const VIEWS = [["overview", "Overview"], ["services", "Services"], ["routes", "Routes & redirects"], ["clients", "API clients"], ["versions", "Versions"], ["audit", "Audit log"], ["changes", "Changes"]];
+const VIEWS = [["overview", "Overview"], ["services", "Services"], ["routes", "Routes & redirects"], ["clients", "API clients"], ["requests", "Requests"], ["versions", "Versions"], ["audit", "Audit log"], ["changes", "Changes"]];
 const ENVS = [["all", "All"], ["dev", "dev"], ["qa", "qa"]];
 let key = null, data = null, authed = false, fatal = null, signinError = "", pendingFocus = null;
 let view = readView(), filter = "", env = "all", showServiceRoutes = false, updatedAt = null, lastFetchAt = 0, stale = false, loading = false;
@@ -122,6 +123,7 @@ function errorText(res) {
 }
 const editor = createEditor({ h, request, errorText, render, getData: () => data, reload: loadData, focus: name => { pendingFocus = name; } });
 const audit = createAudit({ h, request, errorText, render, focus: name => { pendingFocus = name; }, fmtDate, wrapTable, th });
+const requests = createRequests({ h, request, errorText, render, focus: name => { pendingFocus = name; }, fmtTime, wrapTable, th, matches, envMatch });
 
 function banners() {
   const out = [], cfg = data.config || {};
@@ -308,6 +310,7 @@ function viewContent() {
   if (v === "services") return servicesView();
   if (v === "routes") return routesView();
   if (v === "clients") return clientsView();
+  if (v === "requests") return requests.view();
   if (v === "audit") return audit.view();
   if (v === "changes") return editor.changesView();
   return versionsView();
@@ -322,12 +325,13 @@ function appView() {
     h("p", { class: "brand", text: "Zion App Gateway" }),
     h("p", { class: "env", text: data.environment || "" }),
     h("nav", { "aria-label": "Views" }, h("ul", { class: "nav-list" }, ...nav)));
-  const hasFilter = ["services", "routes", "clients"].includes(activeView());
+  const filterBy = activeView() === "requests" ? "Filter by path or reference" : "Filter by name or path";
+  const hasFilter = ["services", "routes", "clients", "requests"].includes(activeView());
   const top = h("header", { class: "topbar" },
     h("h1", { text: viewTitle() }),
     h("div", { class: "controls" },
-      hasFilter && [h("label", { class: "sr-only", for: "filter", text: "Filter by name or path" }),
-      h("input", { id: "filter", class: "filter", type: "text", placeholder: "Filter by name or path", value: filter, "data-focus": "filter", oninput: e => { filter = e.target.value; render(); } }),
+      hasFilter && [h("label", { class: "sr-only", for: "filter", text: filterBy }),
+      h("input", { id: "filter", class: "filter", type: "text", placeholder: filterBy, value: filter, "data-focus": "filter", oninput: e => { filter = e.target.value; render(); } }),
       h("label", { class: "sr-only", for: "env", text: "Environment" }),
       h("select", { id: "env", "data-focus": "env", onchange: e => { env = e.target.value; render(); } },
         ...ENVS.map(([v, label]) => h("option", { value: v, selected: env === v, text: label })))],
@@ -427,6 +431,7 @@ async function loadData() {
     stale = false;
     render();
     if (configId() !== before) { loadVersions(); if (activeView() === "audit") audit.load(); }
+    if (activeView() === "requests") requests.load();
     return;
   }
   if (res.status === 401) {
@@ -438,7 +443,7 @@ async function loadData() {
   stale = true;
   render();
 }
-function onRefresh() { loadVersions(); if (activeView() === "audit") audit.load(); loadData(); }
+function onRefresh() { loadVersions(); if (activeView() === "audit") audit.load(); if (activeView() === "requests") requests.load(); loadData(); }
 async function submitKey(e) {
   e.preventDefault();
   const seq = ++submitSeq, input = root.querySelector("#key"), candidate = input ? input.value : "";
@@ -457,10 +462,12 @@ async function submitKey(e) {
     updatedAt = snapshotTime(data);
     resetVersions();
     audit.reset();
+    requests.reset();
     editor.reset();
     render();
     if (activeView() === "versions") loadVersions();
     if (activeView() === "audit") audit.load();
+    if (activeView() === "requests") requests.load();
     return;
   }
   key = null;
@@ -473,6 +480,7 @@ async function submitKey(e) {
 function lock() {
   editor.reset();
   audit.reset();
+  requests.reset();
   session += 1;
   key = null; data = null; authed = false; fatal = null; signinError = ""; stale = false; loading = false; updatedAt = null;
   resetVersions();
@@ -489,6 +497,7 @@ async function boot() {
     render();
     if (activeView() === "versions") loadVersions();
     if (activeView() === "audit") audit.load();
+    if (activeView() === "requests") requests.load();
   } else if (res.status === 401) {
     pendingFocus = "key";
     signinError = "";
@@ -507,6 +516,7 @@ window.addEventListener("hashchange", () => {
   render(true);
   if (activeView() === "versions") loadVersions();
   if (activeView() === "audit") audit.load();
+  if (activeView() === "requests") requests.load();
 });
 setInterval(() => {
   // A reload would clear the text somebody is about to copy.

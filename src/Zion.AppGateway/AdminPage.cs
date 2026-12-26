@@ -29,6 +29,7 @@ public static class AdminPage
         ["editor.js"] = ("text/javascript", Read("editor.js")),
         ["draft.js"] = ("text/javascript", Read("draft.js")),
         ["audit.js"] = ("text/javascript", Read("audit.js")),
+        ["requests.js"] = ("text/javascript", Read("requests.js")),
     };
 
     /// <summary>
@@ -84,7 +85,8 @@ public static class AdminPage
 
         var path = context.GetRouteValue("rest") as string ?? "";
         var edits = AdminEditing.Handles(context.Request.Method, path);
-        if (!edits && !HttpMethods.IsGet(context.Request.Method))
+        var clears = HttpMethods.IsPost(context.Request.Method) && path == "requests/clear";
+        if (!edits && !clears && !HttpMethods.IsGet(context.Request.Method))
         {
             return Results.NotFound();
         }
@@ -105,15 +107,35 @@ public static class AdminPage
         }
 
         var data = context.RequestServices.GetRequiredService<AdminData>();
+        if (clears)
+        {
+            return ClearRequests(context, access, data);
+        }
+
         return path switch
         {
             "data" => Results.Json(data.Overview()),
+            "requests" => Results.Json(data.Requests()),
             "versions" => await FromStorageAsync(() => Results.Json(data.Versions())),
             "audit" => await AuditAsync(data, context.Request.Query["before"]),
             _ when path.StartsWith(VersionPath, StringComparison.Ordinal) =>
                 await FromStorageAsync(() => data.Version(path[VersionPath.Length..]) is { } found ? Results.Json(found) : NoSuchVersion),
             _ => Results.NotFound(),
         };
+    }
+
+    /// <summary>It needs no host name of its own like editing does, because it changes no route.</summary>
+    private static IResult ClearRequests(HttpContext context, AdminAccess access, AdminData data)
+    {
+        if (access.RefusalWithoutKey(context) is { } refusal)
+        {
+            return Error(refusal);
+        }
+
+        data.ClearRequests();
+        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Config")
+            .LogInformation("The list of recent requests was cleared on the admin page by {Who}", access.Who(context));
+        return Results.Json(new { });
     }
 
     private static Task<IResult> AuditAsync(AdminData data, string? olderThan) =>

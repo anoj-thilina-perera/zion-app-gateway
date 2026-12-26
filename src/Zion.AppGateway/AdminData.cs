@@ -16,6 +16,7 @@ public sealed class AdminData(
     RedirectEndpoints redirects,
     ApiClients clients,
     Traffic traffic,
+    RecentRequests recent,
     TimeProvider time,
     StoredRoutes? stored = null)
 {
@@ -75,6 +76,20 @@ public sealed class AdminData(
             }),
         };
     }
+
+    /// <summary>The most recent requests of this instance, the newest first.</summary>
+    public object Requests()
+    {
+        if (!recent.IsOn)
+        {
+            return new { IsOn = false };
+        }
+
+        var list = recent.Read();
+        return new { IsOn = true, Instance = Environment.MachineName, recent.Keeps, list.Since, list.Requests };
+    }
+
+    public void ClearRequests() => recent.Clear();
 
     /// <summary>All published versions, or none when the routes come with the deployment.</summary>
     /// <exception cref="IOException">The storage can't be read.</exception>

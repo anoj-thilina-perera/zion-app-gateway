@@ -58,6 +58,8 @@ builder.Services.AddSingleton(allowlist);
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<ApiClients>();
 builder.Services.AddSingleton<Traffic>();
+builder.Services.AddSingleton(RecentRequests.From(builder.Configuration, TimeProvider.System));
+builder.Services.AddSingleton<TrafficRecorder>();
 builder.Services.AddCors();
 builder.Services.AddSingleton<CorsRules>();
 builder.Services.AddSingleton<ICorsPolicyProvider>(sp => sp.GetRequiredService<CorsRules>());
@@ -125,7 +127,7 @@ trustedProxies.UseIn(app);
 
 // One line per request: method, path, status and duration, plus the error when there was one.
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Gateway.Requests");
-var traffic = app.Services.GetRequiredService<Traffic>();
+var recorder = app.Services.GetRequiredService<TrafficRecorder>();
 app.Use(async (context, next) =>
 {
     // The query string can carry tokens and personal data, so it is kept out of the log
@@ -145,7 +147,7 @@ app.Use(async (context, next) =>
             context.Response.StatusCode = 499;
         }
 
-        Log(LogLevel.Information, "");
+        Log(LogLevel.Information, "", nameof(ForwarderError.RequestCanceled));
         return;
     }
     catch (Exception ex)
@@ -154,14 +156,14 @@ app.Use(async (context, next) =>
         if (context.Response.HasStarted)
         {
             // Cut the connection, so the client doesn't take half an answer for a whole one.
-            Log(LogLevel.Error, crash, ex);
+            Log(LogLevel.Error, crash, ex.GetType().Name, ex);
             throw;
         }
 
         context.Response.Clear();
         context.Response.StatusCode = (ex as BadHttpRequestException)?.StatusCode ?? StatusCodes.Status500InternalServerError;
         await WriteErrorPageAsync(context, ex, app.Environment);
-        Log(LogLevel.Error, crash, ex);
+        Log(LogLevel.Error, crash, ex.GetType().Name, ex);
         return;
     }
 
@@ -174,9 +176,10 @@ app.Use(async (context, next) =>
 
     Log(
         failed ? LogLevel.Warning : LogLevel.Information,
-        failed ? $" ({context.TraceIdentifier} {error!.Error}: {error.Exception?.Message})" : "");
+        failed ? $" ({context.TraceIdentifier} {error!.Error}: {error.Exception?.Message})" : "",
+        failed ? error!.Error.ToString() : null);
 
-    void Log(LogLevel level, string detail, Exception? exception = null)
+    void Log(LogLevel level, string detail, string? kind, Exception? exception = null)
     {
         var client = context.Items.TryGetValue(ApiKeyMiddleware.ClientItem, out var value) && value is string name
             ? $" [client {name}]"
@@ -195,7 +198,7 @@ app.Use(async (context, next) =>
                 : context.Features.Get<SplitChoice>() is { } split ? $" [split {split.Cluster}]"
                 : "",
             detail);
-        TrafficRecorder.Record(context, traffic, elapsed);
+        recorder.Record(context, elapsed, kind);
     }
 });
 
@@ -244,7 +247,7 @@ app.MapReverseProxy(proxy =>
 
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
 app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider, RedirectEndpoints redirects, ApiClients clients) =>
-    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules, clients, traffic), "text/html; charset=utf-8"));
+    Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules, clients, app.Services.GetRequiredService<Traffic>()), "text/html; charset=utf-8"));
 
 AdminPage.Map(app, adminAccess);
 

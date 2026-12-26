@@ -75,7 +75,7 @@ code, pre, .addr { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, m
 .kv dd { margin: 0; word-break: break-word; }
 .attention { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .two > .panel { margin-bottom: 0; }
-.toolbar { margin-bottom: 10px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .table-wrap { position: relative; overflow-x: auto; max-width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
 table { border-collapse: collapse; width: 100%; min-width: 560px; }
@@ -148,6 +148,8 @@ legend { color: var(--muted); padding: 0 4px; }
 .lines { background: var(--bg); white-space: normal; }
 .lines h2 { font-size: 14px; }
 .older { margin-top: 12px; }
+.toolbar + .muted { margin-bottom: 10px; }
+.toolbar > label:not(.check) { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 @media (max-width: 800px) {
   .layout { flex-direction: column; }
   .sidebar {
