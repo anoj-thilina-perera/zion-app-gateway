@@ -1,0 +1,37 @@
+# Changelog
+
+What changed for people who use the gateway. Versions follow [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-26
+
+The first version.
+
+**Routing**
+
+- One gateway for dev and QA with the same paths as production: under `/dev` and `/qa`, or on a host name for each.
+- `services.json` lists every service once. The route files are for what needs more.
+- Redirects, mock responses and response caching per route.
+- Part of the traffic can go to a new version of an app.
+
+**Reliability**
+
+- Requests are spread over several backends. One that doesn't answer is skipped for a while.
+- Sticky sessions and health checks per app.
+- A failed request gets a readable page with a reference that is also in the log.
+
+**Security**
+
+- Checks of sign-in tokens, and API keys with limits per client. Both are off until a route needs them.
+- CORS rules per route, answered by the gateway.
+- Backends with a private or local address are refused unless they're allowed.
+- Only known proxies may say what the client's address is.
+
+**Operations**
+
+- The configuration is checked at the start and with every change. A bad change is refused, and the last good one stays in use.
+- Routes can be published as versions, changed without a restart and rolled back.
+- `/gateway/status` shows the backends, routes and the traffic of the last 15 minutes. Application Insights is supported.
+- A read-only admin page at `/gateway/admin`. It needs a key and can have a host name of its own.
+- Runs on Azure App Service, also on the Free tier, or in Docker with Caddy.

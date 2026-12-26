@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Check tag
+        run: .github/release.sh check "$GITHUB_REF_NAME"
+      - name: Test
+        run: dotnet test -c Release
+      - name: Publish
+        run: dotnet publish src/Zion.AppGateway -c Release -o out
+      - name: Zip
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd out && zip -r "../zion-app-gateway-$version.zip" .)
+          sha256sum "zion-app-gateway-$version.zip" > "zion-app-gateway-$version.zip.sha256"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          extra=()
+          case "$version" in *-*) extra+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" \
+            "zion-app-gateway-$version.zip" \
+            "zion-app-gateway-$version.zip.sha256" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "$(.github/release.sh notes "$version")" \
+            --verify-tag "${extra[@]}"

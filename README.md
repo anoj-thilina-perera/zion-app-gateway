@@ -579,6 +579,19 @@ This stops a route from sending requests to an internal address by mistake, or t
 - The address is checked again when the gateway connects, because a normal looking name can point to an internal address. The request then gets a 502, and its log line says what to add to the list.
 - **Private endpoints:** a name like `x.azurewebsites.net` then points to a private address, so it needs to be on the list.
 
+## Release a version
+
+1. In `CHANGELOG.md`, move what is under `Unreleased` to a new version with today's date.
+2. Set the same version in `src/Zion.AppGateway/Zion.AppGateway.csproj`.
+3. When both are in `main`, add the tag there and push it:
+
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+GitHub then checks that the three versions match, runs the tests and creates a release with a zip of the built gateway. To run it, unzip it and start `dotnet Zion.AppGateway.dll`. A version such as `v0.2.0-beta.1` becomes a pre-release.
+
 ## Before you use it in production
 
 - **Lock down the backends.** Anyone who knows a backend's address can still call it directly. Use VNet integration on the gateway and access restrictions on the backends. Outbound IP rules aren't enough, because every app on the same App Service plan shares the same outbound IPs. Then add the private ones to the [allowed backends](#allowed-backends).
