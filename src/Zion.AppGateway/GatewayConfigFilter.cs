@@ -54,6 +54,9 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     /// <summary>Route metadata: "true" means the route needs the API key of a client (section "Clients").</summary>
     public const string RequireApiKey = "RequireApiKey";
 
+    /// <summary>Route metadata: the path of the service's OpenAPI JSON below the service's own path.</summary>
+    public const string OpenApiKey = "OpenApi";
+
     public ValueTask<ClusterConfig> ConfigureClusterAsync(ClusterConfig cluster, CancellationToken cancel)
     {
         cluster = EnsurePassiveHealthCheck(cluster);

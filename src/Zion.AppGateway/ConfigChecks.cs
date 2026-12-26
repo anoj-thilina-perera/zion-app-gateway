@@ -234,6 +234,11 @@ public sealed class ConfigChecks(
             yield return $"Gateway:ShowTraffic is '{showTraffic}'. Use 'true' or 'false'.";
         }
 
+        if (configuration["Gateway:ShowDocs"] is { Length: > 0 } showDocs && !bool.TryParse(showDocs, out _))
+        {
+            yield return $"Gateway:ShowDocs is '{showDocs}'. Use 'true' or 'false'.";
+        }
+
         // Text that isn't a time at all is reported by the filter that uses this setting.
         if (TimeSpan.TryParse(configuration["Gateway:BackendTimeout"], CultureInfo.InvariantCulture, out var timeout)
             && DaysProblem("Gateway:BackendTimeout", timeout) is { } problem)
@@ -453,6 +458,13 @@ public sealed class ConfigChecks(
             {
                 // CacheChecks and SplitChecks look at the value.
             }
+            else if (key.Equals(GatewayConfigFilter.OpenApiKey, StringComparison.OrdinalIgnoreCase))
+            {
+                if (OpenApiProblem(value, route.Match.Path) is { } problem)
+                {
+                    yield return $"{what} has OpenApi '{value}'. {problem}";
+                }
+            }
             else if (key.Equals(GatewayConfigFilter.DisabledKey, StringComparison.OrdinalIgnoreCase))
             {
                 if (!IsDisabledValue(value, route.Metadata?.GetValueOrDefault(GatewayConfigFilter.EnvironmentKey)))
@@ -462,7 +474,7 @@ public sealed class ConfigChecks(
             }
             else if (!Flags.Contains(key, StringComparer.OrdinalIgnoreCase))
             {
-                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, CacheSeconds, Disabled, SplitCluster, SplitPercent, {string.Join(", ", Flags)}.";
+                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, CacheSeconds, Disabled, SplitCluster, SplitPercent, OpenApi, {string.Join(", ", Flags)}.";
             }
             else if (!bool.TryParse(value, out _))
             {
@@ -537,6 +549,25 @@ public sealed class ConfigChecks(
     /// </summary>
     private static bool IsDisabledValue(string? value, string? environment) =>
         value is not null && new[] { "true", "false", "dev", "qa", environment }.Contains(value, StringComparer.OrdinalIgnoreCase);
+
+    private static string? OpenApiProblem(string? value, string? routePath)
+    {
+        if (routePath?.EndsWith(RouteConventions.CatchAllSuffix, StringComparison.OrdinalIgnoreCase) != true)
+        {
+            return $"That needs a Path that ends with '{RouteConventions.CatchAllSuffix}'.";
+        }
+
+        var valid = value is { Length: > 0 }
+            && value.StartsWith('/')
+            && !value.Contains('?')
+            && !value.Contains('#')
+            && !value.Contains("..", StringComparison.Ordinal)
+            && !value.Contains('{')
+            && !value.Contains('}')
+            && !value.Contains("//", StringComparison.Ordinal)
+            && !value.Any(char.IsWhiteSpace);
+        return valid ? null : "Write it like '/swagger/v1/swagger.json'.";
+    }
 
     private static bool SameHost(string? a, string? b) =>
         HostName(a) is { Length: > 0 } first && HostName(b) is { Length: > 0 } second && first.Equals(second, StringComparison.OrdinalIgnoreCase);

@@ -228,6 +228,9 @@ app.UseMiddleware<BarePathRedirectMiddleware>();
 // After all checks, so tokens, keys, limits and CORS rules work on a mocked route too.
 app.UseMiddleware<MockMiddleware>();
 
+// Makes a route's OpenAPI document point at the gateway, still inside the token and key checks.
+app.UseMiddleware<OpenApiMiddleware>();
+
 // Only routes with Metadata "CacheSeconds" use it (see CachePolicy).
 app.UseOutputCache();
 
@@ -250,6 +253,9 @@ app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, 
     Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules, clients, app.Services.GetRequiredService<Traffic>()), "text/html; charset=utf-8"));
 
 AdminPage.Map(app, adminAccess);
+
+// One page for all APIs. Off outside Development unless Gateway:ShowDocs is true.
+ApiDocs.Map(app, app.Configuration, app.Environment);
 
 app.Run();
 
