@@ -85,6 +85,9 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
     [InlineData("Clusters:dev-shop-api:HealthCheck:Passiv", "x", "Cluster 'dev-shop-api' has an unknown setting 'HealthCheck:Passiv'.")]
     [InlineData("Clusters:dev-shop-api:HttpRequest:ActivityTimout", "x", "Cluster 'dev-shop-api' has an unknown setting 'HttpRequest:ActivityTimout'.")]
     [InlineData("Routes:dev-shop-api:Match:Headers:0:Nam", "x", "Route 'dev-shop-api' has an unknown setting 'Match:Headers:0:Nam'.")]
+    [InlineData("Routes:dev-shop-api:Match:Methods", "GET", "Route 'dev-shop-api' has the text 'GET' in 'Match:Methods', but a list or an object belongs there.")]
+    [InlineData("Routes:dev-shop-api:Transforms", "x", "Route 'dev-shop-api' has the text 'x' in 'Transforms', but a list or an object belongs there.")]
+    [InlineData("Clusters:dev-shop-api:HttpRequest", "00:00:15", "Cluster 'dev-shop-api' has the text '00:00:15' in 'HttpRequest', but a list or an object belongs there.")]
     [InlineData("Clusters:dev-shop-api:Destinations:d1:Adress", "x", "Cluster 'dev-shop-api' has an unknown setting 'Destinations:d1:Adress'.")]
     [InlineData("Clusters:dev-shop-api:Destinations:d1:Address", "", "Cluster 'dev-shop-api', backend 'd1': the address is missing.")]
     [InlineData("Clusters:dev-shop-api:Destinations:d1:Address", "https://user:***@shop-api-dev.example.com/", "Cluster 'dev-shop-api', backend 'd1': the address contains a user name or password. Remove it.")]
@@ -356,6 +359,17 @@ public sealed class ConfigChecksTests(WebApplicationFactory<Program> factory) : 
 
         Assert.Equal(
             ["Routes 'dev-shop-api' and 'qa-shop-api' both match /shop/api/{**catch-all}. Change the path, host, method or order of one of them."],
+            result.Problems);
+    }
+
+    [Fact]
+    public void Metadata_as_a_text_is_a_problem()
+    {
+        // Without this check the route would start without its environment and its key check.
+        var result = Check(("Routes:dev-shop-api:Metadata", "true"));
+
+        Assert.Contains(
+            "Route 'dev-shop-api' has the text 'true' in 'Metadata', but a list or an object belongs there.",
             result.Problems);
     }
 

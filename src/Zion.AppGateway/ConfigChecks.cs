@@ -243,9 +243,9 @@ public sealed class ConfigChecks(
     private IEnumerable<string> ClusterProblems(IConfigurationSection section, ClusterConfig cluster)
     {
         var what = $"Cluster '{cluster.ClusterId}'";
-        foreach (var name in UnknownNames(section, typeof(ClusterConfig)))
+        foreach (var problem in SettingProblems(section, typeof(ClusterConfig)))
         {
-            yield return $"{what} has an unknown setting '{name}'.";
+            yield return $"{what} has {problem}";
         }
 
         foreach (var problem in ClusterSettingProblems(section, cluster))
@@ -363,9 +363,9 @@ public sealed class ConfigChecks(
         IConfigurationSection section, RouteConfig route, Dictionary<string, ClusterConfig> clusters)
     {
         var what = $"Route '{route.RouteId}'";
-        foreach (var name in UnknownNames(section, typeof(RouteConfig)))
+        foreach (var problem in SettingProblems(section, typeof(RouteConfig)))
         {
-            yield return $"{what} has an unknown setting '{name}'.";
+            yield return $"{what} has {problem}";
         }
 
         if (string.IsNullOrWhiteSpace(route.ClusterId))
@@ -461,8 +461,11 @@ public sealed class ConfigChecks(
         }
     }
 
-    /// <summary>Names in the section that YARP's type doesn't have, at any depth, such as "Match:Pth".</summary>
-    private static IEnumerable<string> UnknownNames(IConfigurationSection section, Type type)
+    /// <summary>
+    /// Settings that YARP would ignore without a word, at any depth: names that its type doesn't have, such
+    /// as "Match:Pth", and a text where a list or an object belongs, such as "Methods": "GET".
+    /// </summary>
+    private static IEnumerable<string> SettingProblems(IConfigurationSection section, Type type, string path = "")
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         var isYarpType = !type.IsEnum && type.Namespace?.StartsWith("Yarp.ReverseProxy", StringComparison.Ordinal) == true;
@@ -474,20 +477,26 @@ public sealed class ConfigChecks(
             yield break;
         }
 
+        if (path.Length > 0 && !string.IsNullOrEmpty(section.Value))
+        {
+            yield return $"the text '{section.Value}' in '{path}', but a list or an object belongs there.";
+        }
+
         foreach (var child in section.GetChildren())
         {
+            var childPath = path.Length == 0 ? child.Key : $"{path}:{child.Key}";
             var childType = isCollection
                 ? type.GetGenericArguments()[^1]
                 : type.GetProperty(child.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)?.PropertyType;
             if (childType is null)
             {
-                yield return child.Key;
+                yield return $"an unknown setting '{childPath}'.";
                 continue;
             }
 
-            foreach (var name in UnknownNames(child, childType))
+            foreach (var problem in SettingProblems(child, childType, childPath))
             {
-                yield return $"{child.Key}:{name}";
+                yield return problem;
             }
         }
     }
