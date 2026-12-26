@@ -16,7 +16,7 @@ if (args is ["new-key"])
 {
     var key = ApiKey.Create();
     Console.WriteLine($"Key (give it to the client, it is not stored anywhere): {key}");
-    Console.WriteLine($"Hash (goes into Keys in the route file): {ApiKey.Hash(key)}");
+    Console.WriteLine($"Hash (goes into Keys in the route file, or into {AdminAccess.KeysSetting}): {ApiKey.Hash(key)}");
     return;
 }
 
@@ -49,6 +49,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(o => o.ForwardedHeaders = Fo
 var tokenAuth = TokenAuth.From(builder.Configuration, builder.Environment);
 tokenAuth.AddTo(builder.Services);
 
+var adminAccess = AdminAccess.From(builder.Configuration, builder.Environment);
+
 var allowlist = BackendAllowlist.From(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(allowlist);
 
@@ -60,6 +62,7 @@ builder.Services.AddCors();
 builder.Services.AddSingleton<CorsRules>();
 builder.Services.AddSingleton<ICorsPolicyProvider>(sp => sp.GetRequiredService<CorsRules>());
 builder.Services.AddSingleton<MockResponses>();
+builder.Services.AddSingleton<AdminData>();
 
 // Copies live in the memory of this instance, at most 100 MB together (ASP.NET Core's default).
 builder.Services.AddOutputCache(o =>
@@ -230,6 +233,8 @@ app.MapReverseProxy(proxy =>
 // Backend health and the route list. No token needed, so backend addresses are shown only in Development.
 app.MapGet("/gateway/status", (IProxyStateLookup lookup, IConfiguration config, IHostEnvironment env, TokenAuth tokenAuth, CheckedConfigProvider configProvider, RedirectEndpoints redirects, ApiClients clients) =>
     Results.Text(StatusPage.Render(lookup, config, env, tokenAuth, configProvider.State, redirects.Rules, clients, traffic), "text/html; charset=utf-8"));
+
+AdminPage.Map(app, adminAccess);
 
 app.Run();
 

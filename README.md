@@ -16,7 +16,9 @@ The goal is a free alternative to Azure Application Gateway, API Management and 
 - **Base href:** each UI's base href includes the environment: `/dev/shop/app/` in dev, `/qa/shop/app/` in QA and `/shop/app/` in production. If your pipeline promotes one build to every environment, it has to rewrite `<base href>` in `index.html` at deploy time.
 - **Shared origin:** dev and QA are on the same origin, so in the same browser they share **localStorage**, cookies that JavaScript sets on `/`, and cookies whose name starts with `__Host-`. Other cookies set by the backends are kept apart (see [How it behaves](#how-it-behaves)). Use a separate browser profile for each environment.
 
-Host mode removes both limits. To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The services and routes don't change.
+- **The admin page:** an app behind the gateway is on the same address as the [admin page](#admin-page), so a hijacked app could imitate it and ask for the key.
+
+Host mode removes these limits. There, open the admin page on a host name that no app uses, such as the `azurewebsites.net` one. To switch, bind the two custom domains to the app, then set the app settings `Gateway__Hosts__dev` and `Gateway__Hosts__qa`, or pass `-DevHost` and `-QaHost` to `deploy.ps1`. The services and routes don't change.
 
 ## Routes
 
@@ -41,7 +43,7 @@ The services are in `src/Zion.AppGateway/services.json`. Routes that need more a
 - **Redirects are rewritten.** `Location: /login` from a backend becomes `/dev/shop/api/login`. A redirect to a backend's own address becomes a relative path, even when the route has several backends. The query string and the part after `#` are kept. Redirects to another app behind the gateway or to another site, and paths that already start with the app's path, are left alone.
 - **Cookies get the app's path.** `Path=/` becomes `Path=/dev/shop` (`/shop` in host mode), so the app's UI and API share the cookie, and dev and QA don't overwrite each other's. Any other path gets the full prefix in front, so `Path=/app` from the shop API becomes `/dev/shop/api/app`. Paths that already start with the app's path are left alone, and so are `__Host-` cookies, because browsers accept those only with `Path=/`. One side effect: different apps, such as shop and billing, can't see each other's `Path=/` cookies.
 - **Failures are readable.** A failed request gets a short HTML page instead of an empty body, with the right status: 502 if the backend is down, 504 if it timed out, 413 if the upload is too large, 500 if the gateway itself fails on the request. The page shows a reference, and the gateway's log line for that request has the same reference with the full error. `/healthz` still answers OK, so App Service keeps the gateway running. If the route has [several backends](#several-backends), one that can't be reached is skipped.
-- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, which routes cache their answers and for how long, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses, the [traffic](#monitoring) and [API clients](#api-keys) with their request counts only in Development. The same goes for the error text on the error page. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
+- **`/gateway/status`** lists every backend with its health, all routes and redirect rules, which routes are mocked, which routes cache their answers and for how long, and which routes require a token or an API key. It also shows since when the configuration is in use, and whether the last change was refused. It needs no login, so it shows backend addresses, the [traffic](#monitoring) and [API clients](#api-keys) with their request counts only in Development. The [admin page](#admin-page) shows all of that with a key. The error text on the error page also appears only in Development. Health comes from real requests, and from [health checks](#several-backends) if a cluster has them. A backend counts as Unhealthy when more than 30% of its requests in the last minute failed, or as soon as it can't be reached if the cluster has another one. It then gets no requests for a minute, unless no other backend is healthy.
 - **One log line per request:** method, path, status, duration, the client's name if it sent an [API key](#api-keys), `[cache]` for a [cached answer](#response-caching), `[split <cluster>]` for the second cluster of a [split route](#traffic-splitting), and for a failure the reference and the proxy error. The query string is left out of the log and of Application Insights, because it can carry tokens and personal data.
 - **Timeout:** 240 s for every backend (`Gateway:BackendTimeout`), which leaves room for slow cold starts. App Service itself stops a request at about 230 s.
 - **Uploads** up to 100 MB (`Gateway:MaxRequestBodyMB`).
@@ -349,6 +351,22 @@ dotnet Zion.AppGateway.dll list-routes                        # lists all versio
 - **Write access:** whoever can write to the folder can change every route. The gateway itself only reads it.
 - **App settings** still override values in the files. For an address from `services.json`, use the names of its cluster, for example `ReverseProxy__Clusters__dev-orders-api__Destinations__d1__Address`.
 - **To remove all routes of an environment,** keep one, for example a [mock](#mock-responses) with status 410. Losing all of them is refused, because it's usually an accident.
+
+## Admin page
+
+`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the API clients and the [published versions](#change-routes-without-a-deployment) with their files. It only shows things. To change them, edit the files or publish a version.
+
+In Development it's open. Elsewhere it's off until you add a key:
+
+1. Create one with `dotnet run --project src/Zion.AppGateway -- new-key`. It prints the key and its hash.
+2. Add the hash to the app settings: `az webapp config appsettings set -g <group> -n <app> --settings Gateway__AdminKeys__0=<hash>`. A second person gets an own key in `Gateway__AdminKeys__1`.
+3. Open `https://<gateway>/gateway/admin` and enter the key.
+
+- **The key** stays in the memory of the page, so you enter it again after a reload. It's never in a cookie, because in path mode the apps behind the gateway could use that.
+- **It needs https,** except in Development and on the same computer. Behind another proxy, the gateway knows about https only when the proxy is in `Gateway:TrustedProxies`.
+- **To take a key away,** remove its hash from the app settings. That restarts the gateway.
+- **Requests, health and client counts** are those of one gateway instance since its start. With several instances, the numbers can change between two reloads.
+- **What it never shows:** the API keys of clients or their hashes. The files of a published version do contain the hashes, which don't reveal the keys.
 
 ## Monitoring
 

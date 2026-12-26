@@ -24,6 +24,9 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
 {
     public const string EnvironmentKey = "Environment";
 
+    /// <summary>Route metadata that the gateway sets itself: the name of the service in services.json.</summary>
+    public const string ServiceKey = "Service";
+
     /// <summary>Route metadata: "true" means the route needs a valid token (only with Gateway:Auth set).</summary>
     public const string RequireTokenKey = "RequireToken";
 

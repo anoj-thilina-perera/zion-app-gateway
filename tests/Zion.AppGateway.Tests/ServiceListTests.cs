@@ -42,11 +42,13 @@ public sealed class ServiceListTests
             ["reverseproxy:routes:dev-shop-api:ClusterId"] = "dev-shop-api",
             ["ReverseProxy:Routes:dev-shop-api:Match:Path"] = "/shop/api/{**catch-all}",
             ["ReverseProxy:Routes:dev-shop-api:Metadata:Environment"] = "dev",
+            ["ReverseProxy:Routes:dev-shop-api:Metadata:Service"] = "shop-api",
             ["REVERSEPROXY:ROUTES:dev-shop-api:METADATA:RequireApiKey"] = "true",
             ["ReverseProxy:Clusters:dev-shop-api:Destinations:d1:Address"] = "https://shop-api-dev.example.com/",
             ["ReverseProxy:Routes:qa-shop-api:ClusterId"] = "qa-shop-api",
             ["ReverseProxy:Routes:qa-shop-api:Match:Path"] = "/shop/api/{**catch-all}",
             ["ReverseProxy:Routes:qa-shop-api:Metadata:Environment"] = "qa",
+            ["ReverseProxy:Routes:qa-shop-api:Metadata:Service"] = "shop-api",
             ["ReverseProxy:Routes:qa-shop-api:Metadata:RequireApiKey"] = "true",
             ["ReverseProxy:Clusters:qa-shop-api:Destinations:d1:Address"] = "https://a.example.com/",
             ["ReverseProxy:Clusters:qa-shop-api:Destinations:d2:Address"] = "https://b.example.com/",
@@ -60,7 +62,7 @@ public sealed class ServiceListTests
             """{"Services":{"shop-api":{"Path":"/shop/api","Backends":{"dev":"https://a.example.com/"}}}}""");
 
         Assert.Empty(problems);
-        Assert.Equal(4, values.Count);
+        Assert.Equal(5, values.Count);
         Assert.DoesNotContain(values.Keys, key => key.Contains("qa", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("https://a.example.com/", values["ReverseProxy:Clusters:dev-shop-api:Destinations:d1:Address"]);
     }
@@ -182,6 +184,10 @@ public sealed class ServiceListTests
     [InlineData("""{"Services":{"shop-api":{"Path":"/shop/api","Backends":{"dev":"https://a.example.com/"},"Metadata":{"Environment":"dev"}}}}""", new[]
     {
         "Service 'shop-api' has Environment in its Metadata, but that comes from Backends. Remove it.",
+    })]
+    [InlineData("""{"Services":{"shop-api":{"Path":"/shop/api","Backends":{"dev":"https://a.example.com/"},"Metadata":{"Service":"shop-api"}}}}""", new[]
+    {
+        "Service 'shop-api' has Service in its Metadata, but the gateway sets that itself. Remove it.",
     })]
     [InlineData("""{"Services":{"shop-api":{"Path":"/shop/api","Backends":{"dev":"https://a.example.com/"},"Metadata":{"SplitCluster":"other","SplitPercent":"50"}}}}""", new[]
     {

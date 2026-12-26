@@ -419,6 +419,10 @@ public sealed class ConfigChecks(
                     yield return $"{what}: Metadata 'Environment' is '{value}'. Use one word, such as 'dev'.";
                 }
             }
+            else if (key.Equals(GatewayConfigFilter.ServiceKey, StringComparison.OrdinalIgnoreCase))
+            {
+                // The service list sets it, so it isn't in the message about unknown keys.
+            }
             else if (key.Equals(GatewayConfigFilter.CorsKey, StringComparison.OrdinalIgnoreCase)
                 || key.Equals(GatewayConfigFilter.MockKey, StringComparison.OrdinalIgnoreCase))
             {

@@ -1,0 +1,109 @@
+using System.Reflection;
+
+namespace Zion.AppGateway;
+
+/// <summary>
+/// The admin page at /gateway/admin. Its files are inside the program, and only the data needs the key,
+/// so the page can ask for it. Routes can't have a path under /gateway.
+/// </summary>
+public static class AdminPage
+{
+    public const string Path = "/gateway/admin";
+
+    private const string VersionPath = "versions/";
+
+    /// <summary>A network share that hangs would otherwise block the page.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    private static readonly Dictionary<string, (string Type, string Text)> Files = new()
+    {
+        [""] = ("text/html", Read("admin.html")),
+        ["admin.css"] = ("text/css", Read("admin.css")),
+        ["admin.js"] = ("text/javascript", Read("admin.js")),
+    };
+
+    public static void Map(WebApplication app, AdminAccess access)
+    {
+        // One endpoint for everything under the path, also for what doesn't exist. Otherwise a route for
+        // every path would send that to a backend, together with the key. It's a RequestDelegate, because
+        // .NET builds the other kind again with every change of the routes.
+        RequestDelegate answer = async context =>
+        {
+            Protect(context.Response.Headers);
+            await (await ResultAsync(context, access)).ExecuteAsync(context);
+        };
+        app.Map(Path + "/{**rest}", answer);
+    }
+
+    private static async Task<IResult> ResultAsync(HttpContext context, AdminAccess access)
+    {
+        var refusal = access.Refusal(context);
+        if (!access.IsOn)
+        {
+            return Error(refusal!.Value);
+        }
+
+        var path = context.GetRouteValue("rest") as string ?? "";
+        if (!HttpMethods.IsGet(context.Request.Method))
+        {
+            return Results.NotFound();
+        }
+
+        if (Files.TryGetValue(path, out var file))
+        {
+            return Results.Text(file.Text, file.Type + "; charset=utf-8");
+        }
+
+        if (refusal is not null)
+        {
+            return Error(refusal.Value);
+        }
+
+        var data = context.RequestServices.GetRequiredService<AdminData>();
+        return path switch
+        {
+            "data" => Results.Json(data.Overview()),
+            "versions" => await FromStorageAsync(data.Versions),
+            _ when path.StartsWith(VersionPath, StringComparison.Ordinal) =>
+                await FromStorageAsync(() => data.Version(path[VersionPath.Length..])),
+            _ => Results.NotFound(),
+        };
+    }
+
+    private static void Protect(IHeaderDictionary headers)
+    {
+        headers.CacheControl = "no-store";
+        headers.ContentSecurityPolicy =
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        headers.XContentTypeOptions = "nosniff";
+        headers["Referrer-Policy"] = "no-referrer";
+
+        // An app on the same address that opens this page gets no hold on its window.
+        headers["Cross-Origin-Opener-Policy"] = "same-origin";
+    }
+
+    private static async Task<IResult> FromStorageAsync(Func<object?> read)
+    {
+        try
+        {
+            return await Task.Run(read).WaitAsync(Patience) is { } found
+                ? Results.Json(found)
+                : Error((StatusCodes.Status404NotFound, "This version doesn't exist."));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            var reason = ex is TimeoutException ? $"It didn't answer within {Patience.TotalSeconds:0} seconds." : ex.Message;
+            return Error((StatusCodes.Status503ServiceUnavailable, $"The folder with the published versions can't be read. {reason}"));
+        }
+    }
+
+    private static IResult Error((int Status, string Text) error) =>
+        Results.Json(new { error = error.Text }, statusCode: error.Status);
+
+    private static string Read(string file)
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(file)!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+}

@@ -303,7 +303,7 @@ public static class StatusPage
         return $"{value.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s";
     }
 
-    private static DestinationHealth Health(DestinationHealthState health)
+    internal static DestinationHealth Health(DestinationHealthState health)
     {
         if (health.Active == DestinationHealth.Unhealthy || health.Passive == DestinationHealth.Unhealthy)
         {

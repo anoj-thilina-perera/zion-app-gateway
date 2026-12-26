@@ -55,6 +55,7 @@ public static partial class ServiceList
             values[$"{route}:ClusterId"] = id;
             values[$"{route}:Match:Path"] = service["Path"] + RouteConventions.CatchAllSuffix;
             values[$"{route}:Metadata:{GatewayConfigFilter.EnvironmentKey}"] = environment;
+            values[$"{route}:Metadata:{GatewayConfigFilter.ServiceKey}"] = service.Key;
             foreach (var setting in service.GetSection("Metadata").GetChildren())
             {
                 values[$"{route}:Metadata:{setting.Key}"] = setting.Value;
@@ -114,6 +115,10 @@ public static partial class ServiceList
             if (Is(key, GatewayConfigFilter.EnvironmentKey))
             {
                 yield return "has Environment in its Metadata, but that comes from Backends. Remove it.";
+            }
+            else if (Is(key, GatewayConfigFilter.ServiceKey))
+            {
+                yield return "has Service in its Metadata, but the gateway sets that itself. Remove it.";
             }
             else if (Is(key, GatewayConfigFilter.SplitClusterKey) || Is(key, GatewayConfigFilter.SplitPercentKey))
             {
