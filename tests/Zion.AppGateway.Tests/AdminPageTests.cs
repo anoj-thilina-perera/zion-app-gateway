@@ -308,7 +308,7 @@ public sealed class AdminPageTests
         using (var versions = await client.GetAsync("/gateway/admin/versions"))
         {
             Assert.Equal(HttpStatusCode.ServiceUnavailable, versions.StatusCode);
-            Assert.Contains("can't be read", await versions.Content.ReadAsStringAsync());
+            Assert.Contains("can't be used", await versions.Content.ReadAsStringAsync());
         }
         await AssertStatusAsync(client, "/gateway/admin/data", null, HttpStatusCode.OK);
     }

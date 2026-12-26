@@ -4,6 +4,11 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+**Admin page**
+
+- Services and routes can be changed on the page: check them, publish them as a new version, and go back to an older one.
+- It needs a host name for the page (`Gateway:AdminHost`) and a folder for the versions (`Gateway:RoutesFolder`).
+
 ## [0.1.0] - 2026-12-26
 
 The first version.

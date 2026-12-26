@@ -333,7 +333,7 @@ To set it up on App Service:
    `cd /home/site/wwwroot && Gateway__RoutesFolder=/home/gateway-routes dotnet Zion.AppGateway.dll publish-routes . "First version"`
 3. Set the app setting `Gateway__RoutesFolder` to `/home/gateway-routes`. The app restarts and uses version 0001.
 
-**From then on, `services.json` and the route files in a deployment are ignored.** Change routes only with these commands, and set `Gateway__RoutesFolder` for them as in step 2:
+**From then on, `services.json` and the route files in a deployment are ignored.** Change routes with these commands or on the [admin page](#edit-on-the-page), and set `Gateway__RoutesFolder` for the commands as in step 2:
 
 ```bash
 dotnet Zion.AppGateway.dll publish-routes <folder> "<note>"   # checks services.json, routes.dev.json and routes.qa.json, and publishes them as a new version
@@ -349,13 +349,13 @@ dotnet Zion.AppGateway.dll list-routes                        # lists all versio
 - **When the storage is down,** the gateway keeps its routes and looks again. If it starts in that time, or if the published version is broken, it uses its own copy of the last version it used. The copy is in `~/.local/share/zion-app-gateway` on Linux, or in the folder in `Gateway:RoutesCopyFolder`. Without a copy, the gateway doesn't start.
 - **Nothing published yet:** if the folder is empty and there's no copy, the gateway uses the deployed files. A missing folder counts as storage that is down.
 - **Don't edit a published version.** Publish a new one. The gateway reads a version only once, and never deletes old ones.
-- **Write access:** whoever can write to the folder can change every route. The gateway itself only reads it.
+- **Write access:** whoever can write to the folder can change every route. The gateway itself writes to it only when somebody publishes a version on the [admin page](#edit-on-the-page).
 - **App settings** still override values in the files. For an address from `services.json`, use the names of its cluster, for example `ReverseProxy__Clusters__dev-orders-api__Destinations__d1__Address`.
 - **To remove all routes of an environment,** keep one, for example a [mock](#mock-responses) with status 410. Losing all of them is refused, because it's usually an accident.
 
 ## Admin page
 
-`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the API clients and the [published versions](#change-routes-without-a-deployment) with their files. It only shows things. To change them, edit the files or publish a version.
+`/gateway/admin` shows the services with their backends in dev and QA, all other routes and redirect rules, the traffic of the last 15 minutes, the API clients and the [published versions](#change-routes-without-a-deployment) with their files. It can also change them, as in [Edit on the page](#edit-on-the-page).
 
 In Development it's open. Elsewhere it's off until you add a key:
 
@@ -385,6 +385,27 @@ To set it up on App Service:
 3. Open `https://<host name>/`.
 
 The app needs at least two host names. The Free plan (F1) has only one, so don't set it there, because then the apps would have no address left. A wrong name locks you out of the page, and removing the setting brings it back.
+
+### Edit on the page
+
+You can add, change and remove services, edit the route files as text, and go back to an older version. Your changes stay in a draft until you publish them. The view "Changes" shows every changed line first.
+
+To turn it on, on App Service for example:
+
+1. Give the page [its own host name](#its-own-host-name) and a key. Without the host name, a hijacked app on the same address could publish routes with your key, so editing stays off.
+2. Make the folder for the versions and set `Gateway__RoutesFolder`, with the steps in [Change routes without a deployment](#change-routes-without-a-deployment). Set it only when the folder exists, because otherwise the gateway may not start. The gateway needs write access to it.
+
+The Free plan (F1) has only one host name, so editing isn't possible there.
+
+- **Every publish is a new version,** and it's checked first. When there's a problem, nothing changes. The gateway you're on uses the new version at once, all others within about 10 seconds.
+- **To go back,** choose "Use this version" in the view "Versions".
+- **Two people at once:** when somebody else published after you started, your version is refused. Your draft stays, so you can copy your text, discard the draft and start from the new version.
+- **Services have a form.** Routes, redirect rules, API clients, CORS rules and mock responses are edited as text. The form writes `services.json` again, so comments in it get lost. Editing it as text keeps them.
+- **The draft is only in the memory of the page.** It's gone after a reload or "Lock". The page asks first.
+- **App settings** still override values in the files.
+- **The log** says which key published a version, by its number in `Gateway:AdminKeys`.
+
+To try it on your own computer, make an empty folder, run `dotnet run --project src/Zion.AppGateway -- --Gateway:RoutesFolder=<full path>` and open `http://localhost:5080/gateway/admin`. In Development it needs no key and no host name, and without a key it works only on that computer.
 
 ## Monitoring
 

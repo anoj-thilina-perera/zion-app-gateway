@@ -1,14 +1,16 @@
+import { createEditor } from "/gateway/admin/editor.js";
 "use strict";
 
 const BASE = "/gateway/admin", root = document.getElementById("app");
-const VIEWS = [["overview", "Overview"], ["services", "Services"], ["routes", "Routes & redirects"], ["clients", "API clients"], ["versions", "Versions"]];
+const VIEWS = [["overview", "Overview"], ["services", "Services"], ["routes", "Routes & redirects"], ["clients", "API clients"], ["versions", "Versions"], ["changes", "Changes"]];
 const ENVS = [["all", "All"], ["dev", "dev"], ["qa", "qa"]];
 let key = null, data = null, authed = false, fatal = null, signinError = "", pendingFocus = null;
 let view = readView(), filter = "", env = "all", showServiceRoutes = false, updatedAt = null, lastFetchAt = 0, stale = false, loading = false;
 let vstate = { data: null, error: null, loading: false }, fileState = {}, openVersion = null, openDetails = new Set(), session = 0, submitSeq = 0;
 
 function readView() { const v = location.hash.replace(/^#/, ""); return VIEWS.some(([id]) => id === v) ? v : "overview"; }
-function viewTitle() { return VIEWS.find(([id]) => id === view)[1]; }
+function activeView() { return view === "changes" && !editor.isOn() ? "overview" : view; }
+function viewTitle() { return VIEWS.find(([id]) => id === activeView())[1]; }
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -99,11 +101,13 @@ function card(title, big, sub) {
   return h("section", { class: "card" }, h("h2", { text: title }), h("p", { class: "big", text: big }), sub ? h("p", { class: "sub", text: sub }) : null);
 }
 
-async function request(path) {
+async function request(path, body) {
   const headers = {};
   if (key !== null) headers["X-Admin-Key"] = key;
+  const init = { headers, cache: "no-store" };
+  if (body !== undefined) { init.method = "POST"; headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
   try {
-    const res = await fetch(BASE + path, { headers, cache: "no-store" });
+    const res = await fetch(BASE + path, init);
     let body = null;
     try { body = await res.json(); } catch (e) { body = null; }
     return { status: res.status, body };
@@ -114,6 +118,7 @@ function errorText(res) {
   if (!res || res.status === 0) return "Can't reach the gateway.";
   return "The gateway answered with status " + res.status + ".";
 }
+const editor = createEditor({ h, request, errorText, render, getData: () => data, reload: loadData, focus: name => { pendingFocus = name; } });
 
 function banners() {
   const out = [], cfg = data.config || {};
@@ -170,17 +175,25 @@ function overview() {
 
 function servicesView() {
   const services = data.services || [];
+  const on = editor.isOn();
   const list = services.filter(s => (env === "all" || !!(s.routes && s.routes[env])) && matches(s.name, s.path));
-  const head = h("tr", {}, th("Service"), th("Path"), th("dev"), th("qa"), th("Rules"), th("Requests", true), th("Failed", true), th("p95", true));
+  const head = h("tr", {}, th("Service"), th("Path"), th("dev"), th("qa"), th("Rules"), th("Requests", true), th("Failed", true), th("p95", true),
+    on ? h("th", { scope: "col" }, h("span", { class: "sr-only", text: "Actions" })) : null);
   const rows = list.map(s => {
     const dev = routeById(s.routes && s.routes.dev), qa = routeById(s.routes && s.routes.qa), a = agg(trafficOf(svcRouteIds(s)));
-    return h("tr", {},
-      h("td", {}, h("code", { text: s.name })), h("td", {}, h("code", { text: s.path })),
-      backendCell(dev), backendCell(qa), rulesTd(badgeList(dev, qa)),
+    const info = on ? editor.serviceInfo(s.name) : null;
+    const row = h("tr", {},
+      h("td", {}, h("code", { text: s.name }), info && info.badge ? h("span", { class: "badge state-badge", text: info.badge }) : null),
+      h("td", {}, h("code", { text: s.path })), backendCell(dev), backendCell(qa), rulesTd(badgeList(dev, qa)),
       h("td", { class: "num", text: String(a.requests) }), h("td", { class: "num", text: String(a.failed) }), h("td", { class: "num", text: fmtP95(a.p95) }));
+    if (on) row.append(editor.actionsCell(s.name, info && info.removed));
+    return row;
   });
-  if (!rows.length) rows.push(emptyRow(8, services.length ? "Nothing matches the filter." : "No services."));
-  return wrapTable(h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows)));
+  if (on) for (const r of editor.newServiceRows(services.map(s => s.name))) rows.push(r);
+  if (!rows.length) rows.push(emptyRow(on ? 9 : 8, services.length ? "Nothing matches the filter." : "No services."));
+  const table = wrapTable(h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows)));
+  const reason = data.editing && !data.editing.isOn ? data.editing.reason : null;
+  return h("div", {}, ...(on ? editor.servicesTop() : []), table, reason ? h("p", { class: "muted reason", text: reason }) : null);
 }
 
 function routesView() {
@@ -245,7 +258,7 @@ function filesBox(name) {
 }
 
 function versionsView() {
-  const out = [];
+  const out = [...editor.versionsBanner()];
   if (vstate.error) out.push(h("div", { class: "banner danger", role: "alert" }, h("p", { text: vstate.error })));
   if (!vstate.data) {
     if (vstate.loading) out.push(h("p", { class: "muted", text: "Loading versions." }));
@@ -267,7 +280,8 @@ function versionsView() {
       h("td", { text: v.published ? fmtDate(v.published) : "unknown" }),
       h("td", { class: "note" }, v.note == null ? null : String(v.note)),
       h("td", {}, state ? h("span", { class: cls, text: state }) : null),
-      h("td", { class: "actions" }, h("button", { type: "button", "data-focus": "files-" + v.name, text: "Show files", onclick: () => showFiles(v.name) })));
+      h("td", { class: "actions" }, h("button", { type: "button", "data-focus": "files-" + v.name, text: "Show files", onclick: () => showFiles(v.name) }),
+        editor.isOn() && (v.name !== cfg.version || v.name !== current) ? editor.useVersionButton(v.name, current, loadVersions) : null));
   });
   if (!rows.length) rows.push(emptyRow(5, "No versions."));
   out.push(wrapTable(h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows))));
@@ -277,6 +291,7 @@ function versionsView() {
 
 function navCount(id) {
   if (!data) return null;
+  if (id === "changes") return editor.navCount();
   if (id === "overview") return null;
   if (id === "services") return (data.services || []).length;
   if (id === "routes") return (data.routes || []).length + (data.redirects || []).length;
@@ -284,15 +299,17 @@ function navCount(id) {
   return null;
 }
 function viewContent() {
-  if (view === "overview") return overview();
-  if (view === "services") return servicesView();
-  if (view === "routes") return routesView();
-  if (view === "clients") return clientsView();
+  const v = activeView();
+  if (v === "overview") return overview();
+  if (v === "services") return servicesView();
+  if (v === "routes") return routesView();
+  if (v === "clients") return clientsView();
+  if (v === "changes") return editor.changesView();
   return versionsView();
 }
 function appView() {
-  const nav = VIEWS.map(([id, label]) => {
-    const count = navCount(id), active = id === view;
+  const nav = VIEWS.filter(([id]) => id !== "changes" || editor.isOn()).map(([id, label]) => {
+    const count = navCount(id), active = id === activeView();
     return h("li", {}, h("a", { href: "#" + id, class: active ? "nav-link active" : "nav-link", "aria-current": active ? "page" : null, "data-focus": "nav-" + id },
       h("span", { text: label }), count == null ? null : h("span", { class: "count", text: String(count) })));
   });
@@ -300,7 +317,7 @@ function appView() {
     h("p", { class: "brand", text: "Zion App Gateway" }),
     h("p", { class: "env", text: data.environment || "" }),
     h("nav", { "aria-label": "Views" }, h("ul", { class: "nav-list" }, ...nav)));
-  const hasFilter = view !== "overview" && view !== "versions";
+  const hasFilter = ["services", "routes", "clients"].includes(activeView());
   const top = h("header", { class: "topbar" },
     h("h1", { text: viewTitle() }),
     h("div", { class: "controls" },
@@ -311,7 +328,7 @@ function appView() {
         ...ENVS.map(([v, label]) => h("option", { value: v, selected: env === v, text: label })))],
       h("span", { class: "updated", text: "Updated " + fmtTime(updatedAt) }),
       h("button", { type: "button", "data-focus": "refresh", text: "Refresh", onclick: onRefresh }),
-      key !== null ? h("button", { type: "button", "data-focus": "lock", text: "Lock", onclick: lock }) : null));
+      key !== null ? editor.lockButton(lock) : null));
   const main = h("main", { id: "main", class: "main" }, ...banners(), viewContent());
   return h("div", { class: "layout" }, sidebar, h("div", { class: "content" }, top, main));
 }
@@ -335,7 +352,7 @@ function render(resetScroll) {
   const focusKey = pendingFocus || (active && active.getAttribute ? active.getAttribute("data-focus") : null);
   let selStart = null, selEnd = null;
   if (active && typeof active.selectionStart === "number") { selStart = active.selectionStart; selEnd = active.selectionEnd; }
-  const sx = window.scrollX, sy = window.scrollY, boxes = () => [...root.querySelectorAll(".table-wrap, pre")];
+  const sx = window.scrollX, sy = window.scrollY, boxes = () => [...root.querySelectorAll(".table-wrap, pre, textarea")];
   const inside = boxes().map(box => [box.scrollLeft, box.scrollTop]);
   const node = fatal ? fatalView() : !authed ? signinView() : appView();
   root.replaceChildren(node);
@@ -434,8 +451,9 @@ async function submitKey(e) {
     loading = false;
     updatedAt = snapshotTime(data);
     resetVersions();
+    editor.reset();
     render();
-    if (view === "versions") loadVersions();
+    if (activeView() === "versions") loadVersions();
     return;
   }
   key = null;
@@ -446,6 +464,7 @@ async function submitKey(e) {
   render();
 }
 function lock() {
+  editor.reset();
   session += 1;
   key = null; data = null; authed = false; fatal = null; signinError = ""; stale = false; loading = false; updatedAt = null;
   resetVersions();
@@ -460,7 +479,7 @@ async function boot() {
     authed = true;
     updatedAt = snapshotTime(data);
     render();
-    if (view === "versions") loadVersions();
+    if (activeView() === "versions") loadVersions();
   } else if (res.status === 401) {
     pendingFocus = "key";
     signinError = "";
@@ -475,14 +494,15 @@ window.addEventListener("hashchange", () => {
   const next = readView();
   if (next === view) return;
   view = next;
+  editor.viewChanged();
   render(true);
-  if (view === "versions") loadVersions();
+  if (activeView() === "versions") loadVersions();
 });
 setInterval(() => {
   // A reload would clear the text somebody is about to copy.
-  if (document.visibilityState === "visible" && getSelection().isCollapsed && authed && !loading && !fatal) loadData();
+  if (document.visibilityState === "visible" && getSelection().isCollapsed && authed && !loading && !fatal && !editor.typing()) loadData();
 }, 30000);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && authed && !loading && !fatal && Date.now() - lastFetchAt >= 30000) loadData();
+  if (document.visibilityState === "visible" && authed && !loading && !fatal && !editor.typing() && Date.now() - lastFetchAt >= 30000) loadData();
 });
 boot();

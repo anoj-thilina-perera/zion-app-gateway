@@ -19,6 +19,7 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet test -c Release
       - run: .github/test-release.sh
+      - run: node --test tests/admin-page/*.mjs
 
       # Fails when a package, also an indirect one, has a known security problem.
       - run: dotnet list package --vulnerable --include-transitive | tee packages.txt

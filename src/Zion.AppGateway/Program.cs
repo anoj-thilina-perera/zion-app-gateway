@@ -83,6 +83,11 @@ builder.Services.AddSingleton<ConfigChecks>();
 if (storedRoutes is not null)
 {
     builder.Services.AddSingleton(storedRoutes);
+    builder.Services.AddSingleton(sp => new RoutePublisher(
+        storedRoutes,
+        sp.GetRequiredService<IConfiguration>(),
+        sp.GetRequiredService<ConfigChecks>(),
+        () => sp.GetRequiredService<CheckedConfigProvider>().GetConfig().Routes));
     builder.Services.AddHostedService<StoredRoutesWatcher>();
 }
 

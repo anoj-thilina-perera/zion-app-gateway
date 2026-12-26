@@ -22,6 +22,7 @@ public sealed class AdminData(
     public object Overview()
     {
         var state = provider.State;
+        var editingOff = access.EditingIsOff(stored is not null);
         var routes = lookup.GetRoutes().Select(route => route.Config)
             .OrderBy(route => route.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
         return new
@@ -32,6 +33,7 @@ public sealed class AdminData(
             Environment = environment.EnvironmentName,
             Hosts = new { Dev = HostOf("dev"), Qa = HostOf("qa") },
             TokenChecks = tokenAuth.IsEnabled,
+            Editing = new { IsOn = editingOff is null, Reason = editingOff },
             Config = new
             {
                 state.InUseSince,

@@ -3,12 +3,14 @@ using System.Reflection;
 namespace Zion.AppGateway;
 
 /// <summary>
-/// The admin page at /gateway/admin. Its files are inside the program, and only the data needs the key,
+/// The admin page at /gateway/admin. <see cref="AdminEditing"/> has the part that changes something. Its files are inside the program, and only the data needs the key,
 /// so the page can ask for it. Routes can't have a path under /gateway.
 /// </summary>
 public static class AdminPage
 {
     public const string Path = "/gateway/admin";
+
+    public static readonly IResult NoSuchVersion = Error((StatusCodes.Status404NotFound, "This version doesn't exist."));
 
     private const string VersionPath = "versions/";
 
@@ -23,6 +25,8 @@ public static class AdminPage
         [""] = ("text/html", Read("admin.html")),
         ["admin.css"] = ("text/css", Read("admin.css")),
         ["admin.js"] = ("text/javascript", Read("admin.js")),
+        ["editor.js"] = ("text/javascript", Read("editor.js")),
+        ["draft.js"] = ("text/javascript", Read("draft.js")),
     };
 
     /// <summary>
@@ -77,12 +81,13 @@ public static class AdminPage
         }
 
         var path = context.GetRouteValue("rest") as string ?? "";
-        if (!HttpMethods.IsGet(context.Request.Method))
+        var edits = AdminEditing.Handles(context.Request.Method, path);
+        if (!edits && !HttpMethods.IsGet(context.Request.Method))
         {
             return Results.NotFound();
         }
 
-        if (Files.TryGetValue(path, out var file))
+        if (!edits && Files.TryGetValue(path, out var file))
         {
             return Results.Text(file.Text, file.Type + "; charset=utf-8");
         }
@@ -92,13 +97,18 @@ public static class AdminPage
             return Error(refusal.Value);
         }
 
+        if (edits)
+        {
+            return await AdminEditing.AnswerAsync(context, access, path);
+        }
+
         var data = context.RequestServices.GetRequiredService<AdminData>();
         return path switch
         {
             "data" => Results.Json(data.Overview()),
-            "versions" => await FromStorageAsync(data.Versions),
+            "versions" => await FromStorageAsync(() => Results.Json(data.Versions())),
             _ when path.StartsWith(VersionPath, StringComparison.Ordinal) =>
-                await FromStorageAsync(() => data.Version(path[VersionPath.Length..])),
+                await FromStorageAsync(() => data.Version(path[VersionPath.Length..]) is { } found ? Results.Json(found) : NoSuchVersion),
             _ => Results.NotFound(),
         };
     }
@@ -115,22 +125,21 @@ public static class AdminPage
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
     }
 
-    private static async Task<IResult> FromStorageAsync(Func<object?> read)
+    /// <summary>For work with the published versions, which may be on a network share.</summary>
+    public static async Task<IResult> FromStorageAsync(Func<IResult> work)
     {
         try
         {
-            return await Task.Run(read).WaitAsync(Patience) is { } found
-                ? Results.Json(found)
-                : Error((StatusCodes.Status404NotFound, "This version doesn't exist."));
+            return await Task.Run(work).WaitAsync(Patience);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException)
         {
             var reason = ex is TimeoutException ? $"It didn't answer within {Patience.TotalSeconds:0} seconds." : ex.Message;
-            return Error((StatusCodes.Status503ServiceUnavailable, $"The folder with the published versions can't be read. {reason}"));
+            return Error((StatusCodes.Status503ServiceUnavailable, $"The folder with the published versions can't be used. {reason}"));
         }
     }
 
-    private static IResult Error((int Status, string Text) error) =>
+    public static IResult Error((int Status, string Text) error) =>
         Results.Json(new { error = error.Text }, statusCode: error.Status);
 
     private static string Read(string file)

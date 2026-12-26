@@ -16,17 +16,18 @@ public sealed class AdminAccess
 
     private static readonly Regex Hash = new(@"^[0-9A-Fa-f]{64}\z");
 
-    private readonly HashSet<string> _hashes;
+    /// <summary>The hash of every key, and its place in the settings.</summary>
+    private readonly Dictionary<string, string> _places;
     private readonly bool _isDevelopment;
 
-    private AdminAccess(HashSet<string> hashes, bool isDevelopment, string? host)
+    private AdminAccess(Dictionary<string, string> places, bool isDevelopment, string? host)
     {
-        _hashes = hashes;
+        _places = places;
         _isDevelopment = isDevelopment;
         Host = host;
     }
 
-    public bool IsOn => _isDevelopment || _hashes.Count > 0;
+    public bool IsOn => _isDevelopment || _places.Count > 0;
 
     /// <summary>The only host name that has the admin page, or null when every host name has it.</summary>
     public string? Host { get; }
@@ -40,13 +41,13 @@ public sealed class AdminAccess
             throw new InvalidOperationException($"{KeysSetting} must be a list. As an app setting, name the first one {KeysSetting.Replace(":", "__")}__0.");
         }
 
-        var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var places = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in keys.GetChildren())
         {
             // The value isn't in the message, because it may be the key itself.
-            hashes.Add(key.Value is { } value && Hash.IsMatch(value)
+            places.TryAdd(key.Value is { } value && Hash.IsMatch(value)
                 ? value
-                : throw new InvalidOperationException($"{KeysSetting}:{key.Key} is not a hash. Add the hash that 'new-key' prints, never the key itself."));
+                : throw new InvalidOperationException($"{KeysSetting}:{key.Key} is not a hash. Add the hash that 'new-key' prints, never the key itself."), key.Key);
         }
 
         var host = configuration[HostSetting]?.Trim() is { Length: > 0 } setting ? setting : null;
@@ -55,7 +56,7 @@ public sealed class AdminAccess
             throw new InvalidOperationException($"{HostSetting} is '{host}'. Use only the host name, without https://, a port or a path.");
         }
 
-        return new AdminAccess(hashes, environment.IsDevelopment(), host);
+        return new AdminAccess(places, environment.IsDevelopment(), host);
     }
 
     public bool IsAdminHost(HttpContext context) =>
@@ -74,7 +75,7 @@ public sealed class AdminAccess
             return (StatusCodes.Status404NotFound, "The admin page isn't on this host name.");
         }
 
-        if (_hashes.Count == 0)
+        if (_places.Count == 0)
         {
             return null;
         }
@@ -86,9 +87,46 @@ public sealed class AdminAccess
 
         var key = context.Request.Headers[KeyHeader].ToString();
         return key.Length == 0 ? (StatusCodes.Status401Unauthorized, "Enter the admin key.")
-            : _hashes.Contains(ApiKey.Hash(key)) ? null
+            : _places.ContainsKey(ApiKey.Hash(key)) ? null
             : (StatusCodes.Status401Unauthorized, "This key isn't valid.");
     }
+
+    /// <summary>
+    /// Why nobody can edit on the page, or null when it's on. In path mode a hijacked app could otherwise
+    /// use the key of whoever has the page open, so it needs a host name of its own.
+    /// </summary>
+    public string? EditingIsOff(bool hasStorage) =>
+        Host is null && !_isDevelopment ? $"Editing is off. Set {HostSetting} first, so that the page has a host name that no app shares."
+        : !hasStorage ? $"Editing is off. Set {StoredRoutes.FolderSetting} to a folder for the published versions first."
+        : null;
+
+    /// <summary>
+    /// In Development the page works without a key. Then any website that the developer visits could send
+    /// a change, so it has to come from the page itself, on this computer.
+    /// </summary>
+    public (int Status, string Error)? RefusalWithoutKey(HttpContext context)
+    {
+        if (_places.Count > 0)
+        {
+            return null;
+        }
+
+        var request = context.Request;
+        var origin = request.Headers.Origin.ToString();
+        var isOwn = origin.Length == 0 || origin.Equals($"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase);
+        return isOwn && IsLocal(request.Host.Host)
+            ? null
+            : (StatusCodes.Status403Forbidden, "Without an admin key, editing works only on localhost.");
+    }
+
+    /// <summary>For the log: the place of the key in the settings, never the key.</summary>
+    public string Who(HttpContext context) =>
+        _places.TryGetValue(ApiKey.Hash(context.Request.Headers[KeyHeader].ToString()), out var place) ? $"admin key {place}" : "nobody signed in";
+
+    private static bool IsLocal(string host) =>
+        host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+        || (IPAddress.TryParse(host, out var address) && IsLocal(address));
 
     private static bool IsLocal(IPAddress? address) => address is not null && IPAddress.IsLoopback(address);
 }

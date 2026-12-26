@@ -36,7 +36,7 @@ public sealed record LoadedRoutes(
 
 /// <summary>
 /// Takes the routes from a <see cref="RouteStore"/> instead of the deployed files, so a change needs no
-/// deployment. Both files are taken over together. The gateway only reads the storage. It keeps its own
+/// deployment. All files are taken over together. <see cref="RoutePublisher"/> writes them. The gateway keeps its own
 /// copy of the last version it used, so it can start when the storage is down or its version is broken.
 /// </summary>
 public sealed class StoredRoutes : ConfigurationProvider, IConfigurationSource
@@ -50,6 +50,7 @@ public sealed class StoredRoutes : ConfigurationProvider, IConfigurationSource
 
     private readonly RoutesCopy? _copy;
     private readonly string _deployment;
+    private readonly object _refreshing = new();
     private string? _seen;
 
     private StoredRoutes(RouteStore store, RoutesCopy? copy, TimeSpan interval, string deployment)
@@ -144,25 +145,26 @@ public sealed class StoredRoutes : ConfigurationProvider, IConfigurationSource
     /// <exception cref="IOException">The storage can't be read. The next look tries again.</exception>
     public void Refresh()
     {
-        var version = Store.Current();
-        if (version == _seen)
+        // The admin page looks at once after publishing, maybe at the same moment as the watcher.
+        lock (_refreshing)
         {
-            return;
-        }
+            var version = Store.Current();
+            if (version == _seen)
+            {
+                return;
+            }
 
-        if (version is null)
-        {
-            throw new IOException($"Nothing is published in {Store.Folder} any more.");
-        }
+            if (version is null)
+            {
+                throw new IOException($"Nothing is published in {Store.Folder} any more.");
+            }
 
-        var next = FromStorage(version);
-        _seen = version;
-        Take(next);
-        OnReload();
+            var next = FromStorage(version);
+            _seen = version;
+            Take(next);
+            OnReload();
+        }
     }
-
-    /// <summary>For the publish command, which checks files before they are published.</summary>
-    public void Try(LoadedRoutes candidate) => Take(candidate);
 
     /// <summary>Keeps a copy of a version that is in use now.</summary>
     public void Keep(LoadedRoutes routes)

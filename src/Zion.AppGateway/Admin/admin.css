@@ -118,6 +118,30 @@ pre {
 .signin label { color: var(--muted); }
 .signin input { width: 100%; }
 .signin .err { min-height: 18px; color: var(--red); font-size: 13px; }
+textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font: inherit; }
+textarea.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; white-space: pre; overflow-x: auto; resize: vertical; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; min-width: 0; }
+.field input:read-only { color: var(--muted); }
+.field > label { color: var(--muted); }
+.field input, .field textarea { width: 100%; max-width: 100%; }
+fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px 8px; margin: 0 0 10px; min-width: 0; }
+legend { color: var(--muted); padding: 0 4px; }
+.rules .check { display: flex; margin: 4px 0; }
+.editor-form { max-width: 760px; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.problems { margin: 0; padding-left: 20px; color: var(--red); }
+.line-above { margin-bottom: 8px; }
+.reason { margin-top: 8px; }
+.state-badge { margin-left: 6px; border-color: var(--accent); }
+.actions button + button { margin-left: 6px; }
+.file textarea { margin-top: 8px; width: 100%; }
+.diff { margin-bottom: 10px; }
+.diff-file { font-size: 13px; margin: 0 0 4px; }
+.diff-line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-added { color: var(--green); }
+.diff-removed { color: var(--red); }
+.diff-same, .diff-gap { color: var(--muted); }
+.diff-gap { font-style: italic; }
 @media (max-width: 800px) {
   .layout { flex-direction: column; }
   .sidebar {
