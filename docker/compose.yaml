@@ -1,0 +1,55 @@
+# The gateway with Caddy in front of it, which gets the https certificates. See "Run it in Docker" in the README.
+name: zion-app-gateway
+
+services:
+  gateway:
+    build:
+      context: ..
+    image: zion-app-gateway
+    restart: unless-stopped
+    environment:
+      # Only Caddy may say what the client's address is and that it used https.
+      Gateway__TrustedProxies__0: 172.28.0.200
+      Gateway__RoutesFolder: /data/routes
+      Gateway__RoutesCopyFolder: /data/copy
+    # Your own settings, one per line, such as Gateway__AdminKeys__0=<hash>.
+    env_file:
+      - path: gateway.env
+        required: false
+    volumes:
+      - gateway-data:/data
+    # No ports: the gateway speaks only http, so Caddy is the only way in.
+    networks:
+      - gateway
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Write DOMAIN=gateway.example.com with your own name into docker/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - gateway
+    networks:
+      gateway:
+        ipv4_address: 172.28.0.200
+
+networks:
+  gateway:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+          # The other containers get an address from this half, so never Caddy's.
+          ip_range: 172.28.0.0/25
+
+volumes:
+  gateway-data:
+  caddy-data:
+  caddy-config:

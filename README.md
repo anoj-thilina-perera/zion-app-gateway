@@ -424,6 +424,28 @@ On a Free plan (F1), the script leaves Always On off, because Azure doesn't offe
 
 To move to Basic later, change the plan's tier and run the script again, so it turns on Always On. The [limits of every tier](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits) are in Microsoft's docs.
 
+## Run it in Docker
+
+Instead of App Service you can use any computer with Docker. [Caddy](https://caddyserver.com) runs in front of the gateway, gets the https certificates and renews them by itself.
+
+You need Docker with Compose 2.24 or newer, a DNS name that points to the computer, and ports 80 and 443 open to the internet.
+
+1. Write the name into a new file `docker/.env`: `DOMAIN=gateway.example.com`. Several names work too, for example for host mode: `DOMAIN=dev.example.com, qa.example.com`.
+2. Start both: `docker compose -f docker/compose.yaml up -d --build`
+3. Open `https://gateway.example.com/healthz`.
+
+- **Settings:** write them into a new file `docker/gateway.env`, one per line, for example `Gateway__AdminKeys__0=<hash>` for the [admin page](#admin-page). Then run the start command again. Git ignores both files.
+- **Your own services:** the image holds the services and routes of this repo. To change them without a new image, publish a folder with the three files, as in [Change routes without a deployment](#change-routes-without-a-deployment). The setting `Gateway__RoutesFolder` is already there, and `use-routes` and `list-routes` work the same way:
+
+  ```bash
+  docker compose -f docker/compose.yaml run --rm -v /path/to/folder:/new:ro gateway publish-routes /new "First version"
+  ```
+
+- **Backends in other containers:** connect them to the network `zion-app-gateway_gateway`, and add their names to the [allowed backends](#allowed-backends), because their addresses are private.
+- **To update,** run `git pull` and then the start command. Requests fail for a few seconds while the gateway restarts.
+- **Back up** the volume `zion-app-gateway_gateway-data`, which has the published versions, and the two files with your settings.
+- **Don't publish the gateway's own port 8080.** It speaks only http, so keys and tokens would be readable on the way.
+
 ## Token checks (optional)
 
 Add `"RequireToken": "true"` to a route's metadata, and the gateway checks the bearer token before the request reaches the backend. Setting the sign-in address alone protects nothing.

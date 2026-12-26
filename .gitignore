@@ -5,3 +5,7 @@ publish/
 .vs/
 *.user
 TestResults/
+
+# Settings and secrets for Docker
+docker/.env
+docker/gateway.env

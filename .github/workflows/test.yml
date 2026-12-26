@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
   pull_request:
 
 permissions:
@@ -22,3 +22,44 @@ jobs:
       # Fails when a package, also an indirect one, has a known security problem.
       - run: dotnet list package --vulnerable --include-transitive | tee packages.txt
       - run: "! grep -q 'has the following vulnerable packages' packages.txt"
+
+  # Builds the image and starts it with Caddy, which makes its own certificate for localhost.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ADMIN_KEY: only-for-this-test
+    steps:
+      - uses: actions/checkout@v5
+      - name: Settings
+        run: |
+          echo "DOMAIN=localhost" > docker/.env
+          echo "Gateway__AdminKeys__0=$(printf %s "$ADMIN_KEY" | sha256sum | cut -d' ' -f1)" > docker/gateway.env
+      - run: docker compose -f docker/compose.yaml up -d --build
+
+      - name: It answers on https
+        run: curl -fsSk --retry 30 --retry-delay 2 --retry-all-errors https://localhost/healthz
+
+      - name: http leads to https
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/healthz)" = 308
+
+      # 403 would mean that the gateway doesn't believe Caddy that the client used https.
+      - name: The admin page asks for the key and takes it
+        run: |
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/gateway/admin/data)" = 401
+          test "$(curl -sk -o /dev/null -w '%{http_code}' -H "X-Admin-Key: $ADMIN_KEY" https://localhost/gateway/admin/data)" = 200
+
+      - name: The gateway isn't root
+        run: test "$(docker compose -f docker/compose.yaml exec -T gateway id -u)" -gt 0
+
+      - name: A published version is used without a restart
+        run: |
+          docker compose -f docker/compose.yaml run --rm -T -v "$PWD/src/Zion.AppGateway:/new:ro" gateway publish-routes /new "Test"
+          for i in $(seq 15); do
+            if curl -sk https://localhost/gateway/status | grep "version 0001"; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+
+      - if: failure()
+        run: docker compose -f docker/compose.yaml logs
