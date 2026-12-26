@@ -9,3 +9,5 @@ TestResults/
 # Settings and secrets for Docker
 docker/.env
 docker/gateway.env
+docker/firewall.env
+docker/firewall-rules/my-*.conf

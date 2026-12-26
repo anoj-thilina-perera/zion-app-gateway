@@ -66,6 +66,182 @@ jobs:
       - if: failure()
         run: docker compose -f docker/compose.yaml logs
 
+  # The same stack with the firewall in front and an echo backend, to test the rules.
+  firewall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: docker/compose.yaml:docker/firewall.yaml:.github/firewall-test/compose.yaml
+      ADMIN_KEY: only-for-this-test
+    steps:
+      - uses: actions/checkout@v5
+      - name: Settings
+        run: |
+          echo "DOMAIN=localhost" > docker/.env
+          echo "Gateway__AdminKeys__0=$(printf %s "$ADMIN_KEY" | sha256sum | cut -d' ' -f1)" > docker/gateway.env
+          echo "Gateway__AllowedBackends__0=echo" >> docker/gateway.env
+
+      - name: Publish test routes
+        run: |
+          folder="$PWD/.github/firewall-test/published"
+          mkdir -p "$folder"
+          printf '%s' '{"Services":{"echo":{"Path":"/echo","Backends":{"dev":"http://echo:9000/"}}}}' > "$folder/services.json"
+          printf '%s' '{}' > "$folder/routes.dev.json"
+          printf '%s' '{}' > "$folder/routes.qa.json"
+          docker compose build gateway
+          docker compose run --rm -T -v "$folder:/new:ro" gateway publish-routes /new "Test"
+
+      - run: docker compose up -d --build
+
+      - name: It answers on https
+        run: |
+          for i in $(seq 15); do
+            if [ "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/dev/echo/hello || true)" = 200 ]; then exit 0; fi
+            sleep 2
+          done
+          echo "The echo route did not answer 200 within 30 seconds"
+          exit 1
+
+      - name: Normal methods reach the backend
+        run: |
+          curl -fsSk https://localhost/dev/echo/hello
+          for method in PUT PATCH DELETE; do
+            response=$(curl -sk -X "$method" -H 'Content-Type: application/json' --data '{"a":1}' -w '\n%{http_code}' https://localhost/dev/echo/hello)
+            status=${response##*$'\n'}
+            body=${response%$'\n'*}
+            echo "$method: $status $body"
+            test "$status" = 200
+            python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["method"] == sys.argv[2], d; assert d["length"] > 0, d' "$body" "$method"
+          done
+
+      - name: Attacks in the query are blocked
+        run: |
+          status() { curl -skG -o /dev/null -w '%{http_code}' --data-urlencode "$1" https://localhost/dev/echo/hello; }
+          for arg in "id=1' OR '1'='1" 'q=<script>alert(1)</script>' 'file=../../etc/passwd'; do
+            code=$(status "$arg")
+            echo "$arg -> $code"
+            test "$code" = 403
+          done
+
+      - name: SQL injection in a JSON body is blocked
+        run: |
+          code=$(curl -sk -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary '{"id":"1'\'' OR '\''1'\''='\''1"}' https://localhost/dev/echo/hello)
+          echo "status $code"
+          test "$code" = 403
+
+      - name: The gateway sees https and the client's address
+        run: |
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/gateway/admin/data)" = 401
+          test "$(curl -sk -o /dev/null -w '%{http_code}' -H "X-Admin-Key: $ADMIN_KEY" https://localhost/gateway/admin/data)" = 200
+          check() {
+            body=$(curl -sk "$@" https://localhost/dev/echo/hello)
+            echo "$body"
+            python3 -c 'import json,sys; x=json.loads(sys.argv[1])["headers"]["x-forwarded-for"].split(",")[0].strip(); assert x not in ("172.28.0.200","172.28.0.201"), x; assert x != "1.2.3.4", x' "$body"
+          }
+          check
+          check -H "X-Forwarded-For: 1.2.3.4"
+
+      - name: Large uploads arrive
+        run: |
+          upload=$(mktemp)
+          dd if=/dev/urandom of="$upload" bs=1M count=20 status=none
+          response=$(curl -sk -F "file=@$upload" -w '\n%{http_code}' https://localhost/dev/echo/hello)
+          status=${response##*$'\n'}
+          body=${response%$'\n'*}
+          echo "multipart: $status $body"
+          test "$status" = 200
+          python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["length"] > 20000000, d["length"]' "$body"
+          json=$(mktemp)
+          python3 -c 'import json,sys; json.dump({"data":"a"*1048576}, open(sys.argv[1],"w"))' "$json"
+          response=$(curl -sk -H 'Content-Type: application/json' --data-binary @"$json" -w '\n%{http_code}' https://localhost/dev/echo/hello)
+          status=${response##*$'\n'}
+          body=${response%$'\n'*}
+          echo "json: $status $body"
+          test "$status" = 200
+          python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["length"] > 1048576, d["length"]' "$body"
+
+      - name: A WebSocket works through https
+        run: |
+          python3 - <<'PY'
+          import base64, os, socket, ssl
+          s = socket.create_connection(("localhost", 443), timeout=10)
+          s = ssl._create_unverified_context().wrap_socket(s, server_hostname="localhost")
+          s.settimeout(10)
+          key = base64.b64encode(os.urandom(16)).decode()
+          s.sendall(("GET /dev/echo/hello HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
+                     "Connection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\n"
+                     "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+          head = b""
+          while b"\r\n\r\n" not in head:
+              chunk = s.recv(4096)
+              if not chunk:
+                  raise SystemExit("connection closed during handshake: %r" % head)
+              head += chunk
+          print(head.decode(errors="replace").splitlines()[0])
+          assert head.startswith(b"HTTP/1.1 101"), head
+          payload = b"hello through the firewall"
+          s.sendall(payload)
+          got = b""
+          while len(got) < len(payload):
+              chunk = s.recv(4096)
+              assert chunk, "connection closed before echo: %r" % got
+              got += chunk
+          assert got == payload, (got, payload)
+          print("WebSocket echo works")
+          PY
+
+      - name: The admin check isn't blocked by the firewall
+        run: |
+          body=$(mktemp)
+          python3 - "$body" <<'PY'
+          import json, sys
+          files = {
+              "services.json": '{"Services":{}}',
+              "routes.dev.json": '{"ReverseProxy":{"Routes":{},"Clusters":{}},"Mocks":{"xss":{"Body":"<script>alert(1)</script>"}}}',
+              "routes.qa.json": '{}',
+          }
+          json.dump({"files": files}, open(sys.argv[1], "w"))
+          PY
+          response=$(curl -sk -H "X-Admin-Key: $ADMIN_KEY" -H 'Content-Type: application/json' --data-binary @"$body" -w '\n%{http_code}' https://localhost/gateway/admin/check)
+          status=${response##*$'\n'}
+          data=${response%$'\n'*}
+          echo "$status: $data"
+          python3 - "$data" <<'PY'
+          import json, sys
+          answer = json.loads(sys.argv[1])
+          assert isinstance(answer, dict) and ("error" in answer or "problems" in answer), answer
+          PY
+          code=$(curl -sk --path-as-is -o /dev/null -w '%{http_code}' 'https://localhost/gateway/admin/..%2f..%2fdev/echo/x?id=<script>alert(1)</script>')
+          echo "admin traversal: $code"
+          test "$code" = 403
+
+      - name: The firewall logs the block without the secret header
+        run: |
+          code=$(curl -skG -o /dev/null -w '%{http_code}' -H 'X-Api-Key: top-secret-123' --data-urlencode "id=1' OR '1'='1" https://localhost/dev/echo/hello)
+          echo "blocked request: $code"
+          test "$code" = 403
+          sleep 1
+          logs=$(docker compose logs firewall)
+          echo "$logs"
+          echo "$logs" | grep -q 949110
+          ! echo "$logs" | grep -q 'top-secret-123'
+
+      - name: DetectionOnly lets the attack through
+        run: |
+          echo "CORAZA_RULE_ENGINE=DetectionOnly" > docker/firewall.env
+          docker compose up -d
+          for i in $(seq 15); do
+            code=$(curl -skG -o /dev/null -w '%{http_code}' --data-urlencode "id=1' OR '1'='1" https://localhost/dev/echo/hello || true)
+            echo "attempt $i: $code"
+            if [ "$code" = 200 ]; then exit 0; fi
+            sleep 2
+          done
+          echo "The SQL injection was not let through in DetectionOnly"
+          exit 1
+
+      - if: failure()
+        run: docker compose logs
+
   # Only compiles the template. It never signs in to Azure.
   bicep:
     runs-on: ubuntu-latest

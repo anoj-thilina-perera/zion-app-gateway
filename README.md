@@ -548,6 +548,32 @@ You need Docker with Compose 2.24 or newer, a DNS name that points to the comput
 - **Back up** the volume `zion-app-gateway_gateway-data`, which has the published versions, and the two files with your settings.
 - **Don't publish the gateway's own port 8080.** It speaks only http, so keys and tokens would be readable on the way.
 
+### Web application firewall
+
+A firewall between Caddy and the gateway blocks common attacks, such as SQL injection and scripts in a request, before they reach a backend. It's [Coraza](https://coraza.io) with the rules of the [OWASP Core Rule Set](https://coreruleset.org). It's optional, and only for Docker: a gateway on App Service doesn't have it.
+
+Start everything with the second file:
+
+```bash
+docker compose -f docker/compose.yaml -f docker/firewall.yaml up -d --build
+```
+
+**Use both files in every command from then on.** The start command without the second one takes the firewall out again.
+
+- **Try it before it blocks.** The rules also stop some harmless requests. Write `CORAZA_RULE_ENGINE=DetectionOnly` into a new file `docker/firewall.env` and run the start command again. The firewall then only logs what it would block.
+- **What was blocked** is in `docker compose -f docker/compose.yaml -f docker/firewall.yaml logs firewall`, with the number of the rule. A blocked request gets a 403 and never reaches the gateway, so it isn't on the admin page. The log can show the part of a request that looked like an attack, so keep it private.
+- **To allow a harmless request,** turn off that one rule for that one path, in a new file `docker/firewall-rules/my-rules.conf`. Then restart the firewall. Every entry needs its own `id`, from 1001 to 99999:
+
+  ```
+  SecRule REQUEST_FILENAME "@beginsWith /dev/shop/api/articles" \
+      "id:1001,phase:1,pass,nolog,ctl:ruleRemoveById=941100"
+  ```
+
+- **Other settings** are in `docker/firewall.defaults.env`. Write your own values into `docker/firewall.env`.
+- **Uploads** are kept in the firewall while it checks them, up to 100 MB each. With a different `Gateway__MaxRequestBodyMB`, change `CORAZA_REQ_BODY_LIMIT` too.
+- **The admin page's data** isn't checked, because route files look like an attack.
+- **To update the rules,** change the version of the image in `docker/firewall.yaml`.
+
 ## Token checks (optional)
 
 Add `"RequireToken": "true"` to a route's metadata, and the gateway checks the bearer token before the request reaches the backend. Setting the sign-in address alone protects nothing.

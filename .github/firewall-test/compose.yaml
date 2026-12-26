@@ -1,0 +1,10 @@
+# The echo backend for the firewall test. Paths here resolve against docker/, the folder of the first compose file.
+services:
+  echo:
+    image: python:3-alpine
+    restart: unless-stopped
+    command: ["python3", "/echo.py"]
+    volumes:
+      - ../.github/firewall-test/echo.py:/echo.py:ro
+    networks:
+      - gateway

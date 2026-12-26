@@ -22,6 +22,10 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 - A Bicep template (`infra/main.bicep`) for the web app, its plan, its settings and the right to read a Key Vault.
 
+**Docker**
+
+- An optional web application firewall in front of the gateway: Coraza with the OWASP Core Rule Set (`docker/firewall.yaml`).
+
 ## [0.1.0] - 2026-12-26
 
 The first version.

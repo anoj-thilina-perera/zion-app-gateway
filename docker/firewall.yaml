@@ -1,0 +1,30 @@
+# Optional: a web application firewall between Caddy and the gateway. Use it together with compose.yaml.
+# See "Web application firewall" in the README.
+services:
+  firewall:
+    # Coraza with the OWASP Core Rule Set.
+    image: ghcr.io/coreruleset/coraza-crs:4.25.3-caddy-alpine-202612230412
+    restart: unless-stopped
+    # The second file has your own settings, and they win.
+    env_file:
+      - path: firewall.defaults.env
+      - path: firewall.env
+        required: false
+    volumes:
+      - ./firewall-rules:/opt/coraza/config.d:ro
+    depends_on:
+      - gateway
+    networks:
+      gateway:
+        ipv4_address: 172.28.0.201
+
+  gateway:
+    environment:
+      # A request now comes from the firewall, which got it from Caddy.
+      Gateway__TrustedProxies__1: 172.28.0.201
+
+  caddy:
+    environment:
+      UPSTREAM: firewall:8080
+    depends_on:
+      - firewall
