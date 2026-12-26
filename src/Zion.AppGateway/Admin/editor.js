@@ -3,6 +3,7 @@ import { readServices, writeServices, hasComments, serviceProblems, diffLines, s
 const FILES = ["services.json", "routes.dev.json", "routes.qa.json"];
 const RULES = [["RedirectBarePath", "Send /path on to /path/ (for a UI)"], ["KeepPrefix", "Keep the full path"],
   ["RequireToken", "Needs a token"], ["RequireApiKey", "Needs an API key"]];
+const DISABLED = "Disabled", OFF_IN = [["", "No"], ["dev", "In dev"], ["qa", "In QA"], ["true", "In dev and QA"]];
 
 const norm = s => s == null ? "" : String(s);
 
@@ -78,9 +79,12 @@ export function createEditor({ h, request, errorText, render, getData, reload, f
   }
   function formFrom(svc, mode, focusBack) {
     const meta = svc.metadata || {};
-    const others = Object.keys(meta).filter(k => !RULES.some(([n]) => n.toLowerCase() === k.toLowerCase())).map(k => k + "=" + meta[k]);
+    const isKey = (k, name) => k.toLowerCase() === name.toLowerCase();
+    // Another value than those in the list stays with the other settings, where it can be corrected.
+    const offKey = Object.keys(meta).find(k => isKey(k, DISABLED) && OFF_IN.some(([v]) => v && v === meta[k].toLowerCase()));
+    const others = Object.keys(meta).filter(k => k !== offKey && !RULES.some(([n]) => isKey(k, n))).map(k => k + "=" + meta[k]);
     return { mode, focusBack, name: svc.name, path: svc.path || "", dev: (svc.dev || []).join("\n"), qa: (svc.qa || []).join("\n"),
-      rules: rulesFrom(meta), meta: others.join("\n"), order: Object.keys(meta), problems: [] };
+      offKey: offKey || DISABLED, off: offKey ? meta[offKey].toLowerCase() : "", rules: rulesFrom(meta), meta: others.join("\n"), order: Object.keys(meta), problems: [] };
   }
   async function openAdd() {
     if (busy) return;
@@ -122,6 +126,9 @@ export function createEditor({ h, request, errorText, render, getData, reload, f
     return h("form", { class: "panel editor-form", autocomplete: "off", onsubmit: e => { e.preventDefault(); submitForm(); } },
       h("h2", { text: f.mode === "add" ? "Add a service" : "Edit " + f.name }),
       fld("Name", nameIn), fld("Path", pathIn), fld("Backends in dev", devIn), fld("Backends in QA", qaIn), hint,
+      fld("Turned off", h("select", { id: "form-off", "data-focus": "form-off", "aria-describedby": "form-off-hint", onchange: e => { f.off = e.target.value; } },
+        ...OFF_IN.map(([value, label]) => h("option", { value, selected: f.off === value, text: label })))),
+      h("p", { class: "muted", id: "form-off-hint", text: "Then the gateway answers 503 itself, and the backends get no requests." }),
       h("fieldset", { class: "rules" }, h("legend", { text: "Rules" }), ...rules),
       fld("More settings", metaIn),
       h("p", { class: "muted", id: "form-meta-hint", text: "For example CacheSeconds=60 or Cors=<rule name>" }),
@@ -147,6 +154,7 @@ export function createEditor({ h, request, errorText, render, getData, reload, f
       const r = f.rules[name];
       if (r.touched) { if (r.on) typed.set(r.key, "true"); } else if (r.initial != null) typed.set(r.key, r.initial);
     }
+    if (f.off) typed.set(f.offKey, f.off);
     const order = [...new Set([...f.order.filter(k => typed.has(k)), ...typed.keys()])];
     const meta = Object.fromEntries(order.map(k => [k, typed.get(k)]));
     const service = { name: f.name.trim(), path: f.path.trim(), dev: lines(f.dev), qa: lines(f.qa), metadata: meta };

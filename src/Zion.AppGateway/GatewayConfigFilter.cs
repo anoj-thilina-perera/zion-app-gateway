@@ -39,6 +39,9 @@ public sealed class GatewayConfigFilter(IConfiguration configuration) : IProxyCo
     /// <summary>Route metadata: how many seconds an answer may be kept and given to other requests.</summary>
     public const string CacheSecondsKey = "CacheSeconds";
 
+    /// <summary>Route metadata: "true", or an environment name, answers 503 without removing the route.</summary>
+    public const string DisabledKey = "Disabled";
+
     /// <summary>Route metadata: "true" also uses the cache for requests with cookies.</summary>
     public const string CacheIgnoreCookiesKey = "CacheIgnoreCookies";
 

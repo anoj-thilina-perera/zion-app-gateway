@@ -444,9 +444,16 @@ public sealed class ConfigChecks(
             {
                 // CacheChecks and SplitChecks look at the value.
             }
+            else if (key.Equals(GatewayConfigFilter.DisabledKey, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!IsDisabledValue(value, route.Metadata?.GetValueOrDefault(GatewayConfigFilter.EnvironmentKey)))
+                {
+                    yield return $"{what}: Metadata 'Disabled' is '{value}'. Use 'true', 'false', 'dev' or 'qa'.";
+                }
+            }
             else if (!Flags.Contains(key, StringComparer.OrdinalIgnoreCase))
             {
-                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, CacheSeconds, SplitCluster, SplitPercent, {string.Join(", ", Flags)}.";
+                yield return $"{what} has an unknown Metadata key '{key}'. Known keys: Environment, Cors, Mock, CacheSeconds, Disabled, SplitCluster, SplitPercent, {string.Join(", ", Flags)}.";
             }
             else if (!bool.TryParse(value, out _))
             {
@@ -514,6 +521,13 @@ public sealed class ConfigChecks(
             }
         }
     }
+
+    /// <summary>
+    /// "dev" is fine on a qa route, because the routes of a service share its Metadata. Any other name would be
+    /// a typing mistake that leaves the route on.
+    /// </summary>
+    private static bool IsDisabledValue(string? value, string? environment) =>
+        value is not null && new[] { "true", "false", "dev", "qa", environment }.Contains(value, StringComparer.OrdinalIgnoreCase);
 
     private static bool SameHost(string? a, string? b) =>
         HostName(a) is { Length: > 0 } first && HostName(b) is { Length: > 0 } second && first.Equals(second, StringComparison.OrdinalIgnoreCase);

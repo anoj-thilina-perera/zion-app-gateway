@@ -60,6 +60,15 @@ public static class RouteConventions
         return "/" + string.Join("/", segments.Take(keep));
     }
 
+    /// <summary>Whether Metadata "Disabled" is "true", or the name of the route's own Environment.</summary>
+    public static bool IsDisabled(RouteConfig route)
+    {
+        var disabled = route.Metadata?.GetValueOrDefault(GatewayConfigFilter.DisabledKey);
+        return disabled is not null
+            && (disabled.Equals("true", StringComparison.OrdinalIgnoreCase)
+                || disabled.Equals(route.Metadata!.GetValueOrDefault(GatewayConfigFilter.EnvironmentKey), StringComparison.OrdinalIgnoreCase));
+    }
+
     public static bool IsSet(RouteConfig route, string key) =>
         route.Metadata is not null
         && route.Metadata.TryGetValue(key, out var value)

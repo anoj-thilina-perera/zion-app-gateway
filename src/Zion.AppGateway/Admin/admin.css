@@ -128,6 +128,7 @@ fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10p
 legend { color: var(--muted); padding: 0 4px; }
 .rules .check { display: flex; margin: 4px 0; }
 .editor-form { max-width: 760px; }
+.editor-form > p { margin-bottom: 10px; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .problems { margin: 0; padding-left: 20px; color: var(--red); }
 .line-above { margin-bottom: 8px; }

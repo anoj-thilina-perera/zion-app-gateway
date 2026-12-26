@@ -55,6 +55,7 @@ function pathCut(p) { const s = String(p || ""), tail = "/{**catch-all}"; return
 function badgesFor(r) {
   if (!r) return [];
   const out = [], cl = r.cluster ? clusterById(r.cluster) : null;
+  if (r.disabled) out.push("Turned off");
   if (r.token && r.token !== "no") out.push("Token");
   if (r.apiKey && r.apiKey !== "no") out.push("API key");
   if (r.cors) out.push("CORS " + r.cors);
@@ -163,7 +164,8 @@ function overview() {
     if (r.token === "notSetUp") items.push("Route " + r.id + " needs a token, but token checks aren't set up, so it always answers 401.");
     if (r.apiKey === "noClient") items.push("Route " + r.id + " needs an API key, but no client may use it.");
     const a = agg(trafficOf([r.id]));
-    if (a.failed > 0) items.push("Route " + r.id + ": " + a.failed + " of " + a.requests + " requests failed.");
+    // A route that is turned off answers every request with 503, on purpose.
+    if (a.failed > 0 && !r.disabled) items.push("Route " + r.id + ": " + a.failed + " of " + a.requests + " requests failed.");
   }
   const attention = h("section", { class: "panel" }, h("h2", { text: "Needs attention" }),
     items.length ? h("ul", { class: "attention" }, ...items.map(t => h("li", { text: t }))) : h("p", { text: "Nothing. All good." }));

@@ -120,8 +120,20 @@ The gateway makes two routes from it, `dev-orders-api` and `qa-orders-api`, and 
 - To allow a page on another address to call the service from a browser, add `"Cors": "<rule name>"`. See [CORS rules](#cors-rules).
 - To give a fixed answer instead of calling a backend, add `"Mock": "<name>"`. See [Mock responses](#mock-responses).
 - To keep a backend's answers in memory for a while, add `"CacheSeconds": "60"`. See [Response caching](#response-caching).
+- To turn the service off for a while, add `"Disabled": "true"`, or `"dev"` or `"qa"` for only one of the two. See [Turn a service off](#turn-a-service-off).
 - For an App Service backend, use the app's real default host name (`az webapp show --query defaultHostName`). Newer apps have names like `<name>-<hash>.<region>-01.azurewebsites.net`.
 - Run `dotnet test` afterwards. It checks the files, and no test needs a change. The gateway refuses mistakes too. See [Configuration checks](#configuration-checks).
+
+### Turn a service off
+
+With `"Disabled"` in its `Metadata`, the gateway answers every request to a service itself with 503 and the text "This service is turned off at the gateway.". The backends get no requests. Don't remove the service instead: its requests would then go to the next route that matches, often the UI, which answers with a web page.
+
+- **Values:** `"true"` turns it off in dev and QA, `"dev"` or `"qa"` only there, and `"false"` leaves it on. In the route files it works for single routes in the same way.
+- **On the admin page** it's the field "Turned off" in the form of the service. Publish the change, and to turn the service on again, choose "No" there or go back to the version before.
+- **What still works as before:** token checks, API keys, limits and CORS rules, so a request without a token still gets 401. [Health checks](#several-backends) of the backends go on.
+- **It comes before** a mock response, the cache and the redirect of the bare path.
+- **For another answer,** such as an own text or JSON, use a [mock response](#mock-responses) with status 503.
+- **Where you see it:** `/gateway/status` and the admin page say "turned off". Its requests count as failed there, because they get 503.
 
 ### Routes that need more
 

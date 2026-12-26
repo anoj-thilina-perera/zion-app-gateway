@@ -217,6 +217,9 @@ app.UseAuthorization();
 // After the token check, so a refused token never reaches the key check and isn't counted.
 app.UseMiddleware<ApiKeyMiddleware>();
 
+// Before the bare path redirect, so a turned off route answers 503 at its bare path too.
+app.UseMiddleware<DisabledMiddleware>();
+
 app.UseMiddleware<BarePathRedirectMiddleware>();
 
 // After all checks, so tokens, keys, limits and CORS rules work on a mocked route too.

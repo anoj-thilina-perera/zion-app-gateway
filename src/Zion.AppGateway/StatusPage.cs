@@ -151,11 +151,13 @@ public static class StatusPage
                 ? """<td class="unknown">none</td>"""
                 : $"<td>{WebUtility.HtmlEncode(corsRule)}</td>";
             var mockName = route.Config.Metadata?.GetValueOrDefault(GatewayConfigFilter.MockKey);
-            var clusterCell = !string.IsNullOrWhiteSpace(mockName)
-                ? $"<td class=\"unknown\">mock <code>{WebUtility.HtmlEncode(mockName)}</code></td>"
-                : SplitMiddleware.SplitOf(route.Config) is { } split
-                    ? $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code>, {split.Percent.ToString(CultureInfo.InvariantCulture)}% <code>{WebUtility.HtmlEncode(split.Cluster)}</code></td>"
-                    : $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td>";
+            var clusterCell = RouteConventions.IsDisabled(route.Config)
+                ? """<td class="bad">turned off</td>"""
+                : !string.IsNullOrWhiteSpace(mockName)
+                    ? $"<td class=\"unknown\">mock <code>{WebUtility.HtmlEncode(mockName)}</code></td>"
+                    : SplitMiddleware.SplitOf(route.Config) is { } split
+                        ? $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code>, {split.Percent.ToString(CultureInfo.InvariantCulture)}% <code>{WebUtility.HtmlEncode(split.Cluster)}</code></td>"
+                        : $"<td><code>{WebUtility.HtmlEncode(route.Config.ClusterId ?? "")}</code></td>";
             var cache = string.IsNullOrWhiteSpace(mockName) && CachePolicy.SecondsOf(route.Config) is { } cacheSeconds
                 ? $"<td>{cacheSeconds} s</td>"
                 : """<td class="unknown">none</td>""";

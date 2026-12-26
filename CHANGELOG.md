@@ -4,6 +4,10 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+**Routing**
+
+- A service or route can be turned off with `"Disabled"`, in dev, QA or both. It then answers 503, and its backends get no requests.
+
 **Admin page**
 
 - Services and routes can be changed on the page: check them, publish them as a new version, and go back to an older one.

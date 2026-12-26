@@ -130,6 +130,7 @@ public sealed class AdminData(
         Mock = route.Metadata?.GetValueOrDefault(GatewayConfigFilter.MockKey),
         CacheSeconds = CachePolicy.SecondsOf(route),
         KeepPrefix = RouteConventions.IsSet(route, RouteConventions.KeepPrefix),
+        Disabled = RouteConventions.IsDisabled(route),
     };
 
     private static object ClusterOf(ClusterState cluster)
