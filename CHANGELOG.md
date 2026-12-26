@@ -4,6 +4,10 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+### Added
+
+- `Gateway:EditOnSharedHost` allows editing on the admin page without a host name of its own, for a trial on the Free plan. It's off by default, and the page shows a warning while it's on.
+
 ## [0.1.0] - 2026-12-26
 
 The first version.

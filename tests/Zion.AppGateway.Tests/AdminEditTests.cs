@@ -34,6 +34,53 @@ public sealed class AdminEditTests
         await EditingCaseAsync(AdminHost, false, OffNoFolder, false);
     }
 
+    [Theory]
+    [InlineData("true", null, true, true)]
+    [InlineData("True", null, true, true)]
+    [InlineData("false", null, false, false)]
+    [InlineData("", null, false, false)]
+    [InlineData("true", AdminHost, true, false)]
+    public async Task Editing_on_a_shared_host_has_to_be_allowed_and_shows_a_warning(string value, string? adminHost, bool isOn, bool warns)
+    {
+        using var temp = new TempFolder(); var storage = Storage(temp); var key = ApiKey.Create();
+        using var gateway = Start(temp, storage, adminHost: adminHost, key: key, sharedHost: value); using var client = gateway.ClientFor(AdminBase);
+
+        await AssertEditingAsync(client, key, isOn, isOn ? null : OffNoHost);
+        using var data = await GetAsync(client, "/gateway/admin/data", key);
+        var warning = JsonNode.Parse(await data.Content.ReadAsStringAsync())!["editing"]!["warning"]?.GetValue<string>();
+        Assert.Equal(warns, warning?.Contains("shares its address with the apps") ?? false);
+
+        using var withoutKey = await PostAsync(client, "/gateway/admin/versions", Body(new { after = (string?)null, note = (string?)null, files = Files() }), null);
+        Assert.Equal(HttpStatusCode.Unauthorized, withoutKey.StatusCode);
+        if (!isOn) await AssertEditingOffAsync(client, key, OffNoHost);
+        Assert.Empty(new RouteStore(storage).Versions());
+        if (isOn) Assert.Equal("0001", await PublishOkAsync(client, key, null, null, Files()));
+    }
+
+    [Fact]
+    public async Task Editing_on_a_shared_host_still_needs_a_folder()
+    {
+        using var temp = new TempFolder(); var key = ApiKey.Create();
+        using var gateway = Start(temp, adminHost: null, key: key, sharedHost: "true"); using var client = gateway.ClientFor(AdminBase);
+
+        await AssertEditingAsync(client, key, false, OffNoFolder);
+        await AssertEditingOffAsync(client, key, OffNoFolder);
+        using var data = await GetAsync(client, "/gateway/admin/data", key);
+        Assert.Null(JsonNode.Parse(await data.Content.ReadAsStringAsync())!["editing"]!["warning"]);
+    }
+
+    [Theory]
+    [InlineData("yes")]
+    [InlineData("1")]
+    public void A_wrong_value_for_the_shared_host_stops_the_start(string value)
+    {
+        using var temp = new TempFolder();
+
+        var error = Assert.ThrowsAny<Exception>(() => { using var gateway = Start(temp, adminHost: null, sharedHost: value); gateway.ClientFor(AdminBase); }).ToString();
+
+        Assert.Contains($"Gateway:EditOnSharedHost is '{value}'. Use 'true' or 'false'.", error);
+    }
+
     [Fact]
     public async Task Who_may_see_the_editing_addresses_follows_the_rules_for_the_key()
     {
@@ -360,10 +407,11 @@ public sealed class AdminEditTests
 
     private static string Storage(TempFolder temp) { var storage = Path.Combine(temp.Dir, "storage"); Directory.CreateDirectory(storage); return storage; }
 
-    private static Gateway Start(TempFolder temp, string? routesFolder = null, string environment = "Production", string? services = null, string dev = "{}", string qa = "{}", string? adminHost = AdminHost, string? key = null)
+    private static Gateway Start(TempFolder temp, string? routesFolder = null, string environment = "Production", string? services = null, string dev = "{}", string qa = "{}", string? adminHost = AdminHost, string? key = null, string? sharedHost = null)
     {
         var settings = new Dictionary<string, string?> { ["Gateway:AllowedBackends:0"] = "127.0.0.1" };
         if (adminHost is not null) settings["Gateway:AdminHost"] = adminHost; if (key is not null) settings["Gateway:AdminKeys:0"] = ApiKey.Hash(key);
+        if (sharedHost is not null) settings["Gateway:EditOnSharedHost"] = sharedHost;
         return new Gateway(temp.Dir, environment, services, dev, qa, settings, routesFolder, routesFolder is null ? null : Path.Combine(temp.Dir, "copy"));
     }
 

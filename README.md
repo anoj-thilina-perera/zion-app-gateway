@@ -441,10 +441,10 @@ You can add, change and remove services, edit the route files as text, and go ba
 
 To turn it on, on App Service for example:
 
-1. Give the page [its own host name](#its-own-host-name) and a key. Without the host name, a hijacked app on the same address could publish routes with your key, so editing stays off.
+1. Give the page [its own host name](#its-own-host-name) and a key. Without the host name, a hijacked app on the same address could publish routes with your key, so editing stays off, unless you accept that risk as described below.
 2. Make the folder for the versions and set `Gateway__RoutesFolder`, with the steps in [Change routes without a deployment](#change-routes-without-a-deployment). Set it only when the folder exists, because otherwise the gateway may not start. The gateway needs write access to it.
 
-The Free plan (F1) has only one host name, so editing isn't possible there.
+**With only one host name,** as on the Free plan (F1), you can set `Gateway__EditOnSharedHost` to `true` instead of step 1's host name. You still need the key. A hijacked app behind the gateway could then use your key to change every route, so do this only for a trial with apps you trust. The page shows a warning while it's on. Any value other than `true` or `false` stops the start.
 
 - **Every publish is a new version,** and it's checked first. When there's a problem, nothing changes. The gateway you're on uses the new version at once, all others within about 10 seconds.
 - **To go back,** choose "Use this version" in the view "Versions".

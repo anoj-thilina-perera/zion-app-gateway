@@ -12,6 +12,7 @@ public sealed class AdminAccess
 {
     public const string KeysSetting = "Gateway:AdminKeys";
     public const string HostSetting = "Gateway:AdminHost";
+    public const string SharedHostSetting = "Gateway:EditOnSharedHost";
     public const string KeyHeader = "X-Admin-Key";
 
     private static readonly Regex Hash = new(@"^[0-9A-Fa-f]{64}\z");
@@ -19,12 +20,14 @@ public sealed class AdminAccess
     /// <summary>The hash of every key, and its place in the settings.</summary>
     private readonly Dictionary<string, string> _places;
     private readonly bool _isDevelopment;
+    private readonly bool _editsOnSharedHost;
 
-    private AdminAccess(Dictionary<string, string> places, bool isDevelopment, string? host)
+    private AdminAccess(Dictionary<string, string> places, bool isDevelopment, string? host, bool editsOnSharedHost)
     {
         _places = places;
         _isDevelopment = isDevelopment;
         Host = host;
+        _editsOnSharedHost = editsOnSharedHost;
     }
 
     public bool IsOn => _isDevelopment || _places.Count > 0;
@@ -56,7 +59,13 @@ public sealed class AdminAccess
             throw new InvalidOperationException($"{HostSetting} is '{host}'. Use only the host name, without https://, a port or a path.");
         }
 
-        return new AdminAccess(places, environment.IsDevelopment(), host);
+        var editsOnSharedHost = false;
+        if (configuration[SharedHostSetting] is { Length: > 0 } shared && !bool.TryParse(shared, out editsOnSharedHost))
+        {
+            throw new InvalidOperationException($"{SharedHostSetting} is '{shared}'. Use 'true' or 'false'.");
+        }
+
+        return new AdminAccess(places, environment.IsDevelopment(), host, editsOnSharedHost);
     }
 
     public bool IsAdminHost(HttpContext context) =>
@@ -93,12 +102,19 @@ public sealed class AdminAccess
 
     /// <summary>
     /// Why nobody can edit on the page, or null when it's on. In path mode a hijacked app could otherwise
-    /// use the key of whoever has the page open, so it needs a host name of its own.
+    /// use the key of whoever has the page open, so it needs a host name of its own,
+    /// unless Gateway:EditOnSharedHost accepts that risk.
     /// </summary>
     public string? EditingIsOff(bool hasStorage) =>
-        Host is null && !_isDevelopment ? $"Editing is off. Set {HostSetting} first, so that the page has a host name that no app shares."
+        Host is null && !_isDevelopment && !_editsOnSharedHost ? $"Editing is off. Set {HostSetting} first, so that the page has a host name that no app shares."
         : !hasStorage ? $"Editing is off. Set {StoredRoutes.FolderSetting} to a folder for the published versions first."
         : null;
+
+    /// <summary>What the page warns about while editing is on, or null.</summary>
+    public string? EditingWarning(bool hasStorage) =>
+        Host is null && !_isDevelopment && EditingIsOff(hasStorage) is null
+            ? $"Editing is on, but this page shares its address with the apps. A hijacked app could use your admin key to change routes. Set {HostSetting} when the gateway has a second host name, and remove {SharedHostSetting}."
+            : null;
 
     /// <summary>
     /// In Development the page works without a key. Then any website that the developer visits could send

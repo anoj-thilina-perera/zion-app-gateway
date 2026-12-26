@@ -34,7 +34,7 @@ public sealed class AdminData(
             Environment = environment.EnvironmentName,
             Hosts = new { Dev = HostOf("dev"), Qa = HostOf("qa") },
             TokenChecks = tokenAuth.IsEnabled,
-            Editing = new { IsOn = editingOff is null, Reason = editingOff },
+            Editing = new { IsOn = editingOff is null, Reason = editingOff, Warning = access.EditingWarning(stored is not null) },
             Config = new
             {
                 state.InUseSince,

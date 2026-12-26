@@ -136,6 +136,7 @@ function banners() {
       h("p", { text: "The last change was refused at " + fmtDate(cfg.refused.at) + ". The gateway still uses the configuration from " + fmtDate(cfg.inUseSince) + "." }),
       problems.length ? h("ul", {}, ...problems.map(p => h("li", { text: String(p) }))) : null));
   }
+  if (data.editing && data.editing.warning) out.push(h("div", { class: "banner warn" }, h("p", { text: data.editing.warning })));
   if (cfg.from === "copy") out.push(h("div", { class: "banner info" }, h("p", { text: "The gateway couldn't use the published version when it started, so it uses its own copy of version " + cfg.version + "." })));
   return out;
 }
