@@ -285,6 +285,26 @@ A mock response is a fixed answer that the gateway sends itself, without calling
 - **A route with `Mock`** needs no `ClusterId`. Token checks, API keys and CORS rules work on it as on any other, but it has its own `Metadata`: add `RequireToken`, `RequireApiKey` or `Cors` there if you need them.
 - **How to tell it from a real answer:** it has the header `X-Gateway-Mock` with the name of the mock, and `/gateway/status` shows it next to the route.
 
+## One docs page for all APIs
+
+`/gateway/docs` shows the documentation of every API behind the gateway on one page, and lets you send test requests. It uses [Scalar](https://github.com/scalar/scalar), which comes with the gateway, so nothing is loaded from another server.
+
+Tell the gateway where a service has its OpenAPI document, below the service's own path:
+
+```json
+"shop-api": {
+  "Path":     "/shop/api",
+  "Backends": { "dev": "https://shop-api-dev.example.com/" },
+  "Metadata": { "OpenApi": "/swagger/v1/swagger.json" }
+}
+```
+
+- **It's on only in Development.** Elsewhere, set `Gateway__ShowDocs` to `true`. The page itself has no sign-in, so everybody who can reach the gateway then sees which APIs there are.
+- **Test requests go through the gateway,** because it replaces the server address in the document with its own.
+- **A route that needs a token or an API key** needs it for the document too. The page can't send one for that, so it can't show such a service.
+- **With a host name per environment,** each host name shows only its own services. Services that are turned off or mocked aren't in the list.
+- **The document has to be JSON,** not YAML. One larger than 5 MB keeps its own server address.
+
 ## Response caching
 
 The gateway can keep an answer in memory for a while and give it to later requests for the same address, without calling the backend. It is off by default. Use it for lists and lookup data that many users ask for and that may be a little old:
