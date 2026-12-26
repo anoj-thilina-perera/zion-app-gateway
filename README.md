@@ -2,7 +2,7 @@
 
 A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview), that puts several web apps and APIs behind one address. One gateway serves **both dev and QA** with **the same paths as production**, so you can test UI base paths, API addresses and CORS before a release.
 
-The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses, response caching and CORS rules, and it can spread requests over several backends and send part of the traffic to a new version. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. It doesn't include a web application firewall, and on routes without a token check your backends still have to handle sign-in and access themselves.
+The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses, response caching and CORS rules, and it can spread requests over several backends and send part of the traffic to a new version. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. In Docker, an optional [web application firewall](#web-application-firewall) blocks common attacks; on App Service there is none. On routes without a token check your backends still have to handle sign-in and access themselves.
 
 ## How dev and QA are told apart
 

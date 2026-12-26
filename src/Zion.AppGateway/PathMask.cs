@@ -14,7 +14,8 @@ public static class PathMask
 
     public static string Hide(string path)
     {
-        var masked = string.Join('/', path.Split('/').Select(HidePart));
+        // Every part adds at least its slash, so the ones after these are cut off anyway.
+        var masked = string.Join('/', path.Split('/').Take(LongestPath + 2).Select(HidePart));
         if (masked.Length <= LongestPath)
         {
             return masked;

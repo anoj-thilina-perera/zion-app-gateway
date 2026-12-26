@@ -4,29 +4,6 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
-**Routing**
-
-- A service or route can be turned off with `"Disabled"`, in dev, QA or both. It then answers 503, and its backends get no requests.
-- A transform can name a secret, such as `{secret:ShopKey}`, instead of holding it. The value comes from the app setting `Secrets__ShopKey`.
-- One docs page for all APIs, at `/gateway/docs`. Add `"OpenApi"` with the path of its document to a service. Outside Development, turn it on with `Gateway:ShowDocs`.
-
-**Admin page**
-
-- Services and routes can be changed on the page: check them, publish them as a new version, and go back to an older one.
-- A list of the most recent requests, with filters, shows why a call failed. Queries, headers and IP addresses are never kept.
-- Backups: download a published version as one file, and restore all of it or single files, with a preview of every changed line. Values that may be secrets are left out. The commands `backup-routes` and `publish-routes` do the same.
-- An audit log shows who published or chose a version, when, and what is different. It's in the folder of the versions.
-- An admin key can have a name in the settings, such as `Gateway__AdminKeys__anna`, which the audit log shows.
-- Editing needs a host name for the page (`Gateway:AdminHost`) and a folder for the versions (`Gateway:RoutesFolder`).
-
-**Azure**
-
-- A Bicep template (`infra/main.bicep`) for the web app, its plan, its settings and the right to read a Key Vault.
-
-**Docker**
-
-- An optional web application firewall in front of the gateway: Coraza with the OWASP Core Rule Set (`docker/firewall.yaml`).
-
 ## [0.1.0] - 2026-12-26
 
 The first version.
@@ -37,6 +14,8 @@ The first version.
 - `services.json` lists every service once. The route files are for what needs more.
 - Redirects, mock responses and response caching per route.
 - Part of the traffic can go to a new version of an app.
+- A service or route can be turned off with `"Disabled"`, in dev, QA or both. It then answers 503, and its backends get no requests.
+- One docs page for all APIs, at `/gateway/docs`. Add `"OpenApi"` with the path of its document to a service. Outside Development, turn it on with `Gateway:ShowDocs`.
 
 **Reliability**
 
@@ -50,11 +29,21 @@ The first version.
 - CORS rules per route, answered by the gateway.
 - Backends with a private or local address are refused unless they're allowed.
 - Only known proxies may say what the client's address is.
+- A transform can name a secret, such as `{secret:ShopKey}`, instead of holding it. The value comes from the app setting `Secrets__ShopKey`.
+- An optional web application firewall for Docker: Coraza with the OWASP Core Rule Set (`docker/firewall.yaml`).
+
+**Admin page**
+
+- `/gateway/admin` shows services, routes, API clients, traffic and versions. It needs a key and can have a host name of its own.
+- Services and routes can be changed on the page: check them, publish them as a new version, and go back to an older one. That needs a host name for the page (`Gateway:AdminHost`) and a folder for the versions (`Gateway:RoutesFolder`).
+- A list of the most recent requests, with filters, shows why a call failed. Queries, headers and IP addresses are never kept.
+- An audit log shows who published or chose a version, when, and what is different. It's in the folder of the versions. An admin key can have a name for it, such as `Gateway__AdminKeys__anna`.
+- Backups: download a published version as one file, and restore all of it or single files, with a preview of every changed line. Values that may be secrets are left out. The commands `backup-routes` and `publish-routes` do the same.
 
 **Operations**
 
 - The configuration is checked at the start and with every change. A bad change is refused, and the last good one stays in use.
 - Routes can be published as versions, changed without a restart and rolled back.
 - `/gateway/status` shows the backends, routes and the traffic of the last 15 minutes. Application Insights is supported.
-- A read-only admin page at `/gateway/admin`. It needs a key and can have a host name of its own.
 - Runs on Azure App Service, also on the Free tier, or in Docker with Caddy.
+- A Bicep template (`infra/main.bicep`) for the web app, its plan, its settings and the right to read a Key Vault.

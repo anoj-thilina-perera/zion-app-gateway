@@ -146,6 +146,19 @@ public sealed class PathMaskTests
         Assert.StartsWith("/a1/a1/", masked);
     }
 
+    [Theory]
+    [InlineData(199, 199)]
+    [InlineData(200, 200)]
+    [InlineData(201, 200)]
+    [InlineData(5000, 200)]
+    public void A_path_of_only_slashes_is_cut_at_200(int slashes, int length)
+    {
+        var masked = PathMask.Hide(new string('/', slashes));
+
+        Assert.Equal(length, masked.Length);
+        Assert.Equal(slashes > 200, masked.EndsWith('…'));
+    }
+
     [Fact]
     public void Random_texts_never_throw_and_keep_their_slashes()
     {
