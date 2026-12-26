@@ -85,7 +85,7 @@ jobs:
         run: |
           folder="$PWD/.github/firewall-test/published"
           mkdir -p "$folder"
-          printf '%s' '{"Services":{"echo":{"Path":"/echo","Backends":{"dev":"http://echo:9000/"}}}}' > "$folder/services.json"
+          printf '%s' '{"Services":{"echo":{"Path":"/echo","Backends":{"dev":"http://echo:9000/","qa":"http://echo:9000/"}}}}' > "$folder/services.json"
           printf '%s' '{}' > "$folder/routes.dev.json"
           printf '%s' '{}' > "$folder/routes.qa.json"
           docker compose build gateway
