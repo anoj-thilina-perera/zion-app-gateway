@@ -494,6 +494,22 @@ On a Free plan (F1), the script leaves Always On off, because Azure doesn't offe
 
 To move to Basic later, change the plan's tier and run the script again, so it turns on Always On. The [limits of every tier](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits) are in Microsoft's docs.
 
+### With Bicep
+
+`infra/main.bicep` describes the same web app as code, so you can keep it in a repo and see every change before it happens. It makes a new Linux plan too, unless you give it one. Copy `infra/main.bicepparam` to `infra/my-gateway.bicepparam`, put in your own names, then:
+
+```bash
+az deployment group what-if -g <group> --parameters infra/my-gateway.bicepparam   # only shows what would change
+az deployment group create -g <group> --parameters infra/my-gateway.bicepparam
+```
+
+The resource group has to exist. The template makes only the app. Deploy the code afterwards with `deploy.ps1` and the same app and plan name. A new plan is called `<app>-plan`.
+
+- **Every deployment replaces all app settings.** Put all of them in `settings`, or the app loses the ones that are missing. That includes the host names that `deploy.ps1` sets.
+- **Costs:** a new B1 plan costs money, also while nobody uses it. F1 is free but only for a trial, see [The Free tier](#the-free-tier).
+- **To use your own plan,** set `planId` to its resource ID. Set `alwaysOn` to `false` when it's a Free or Shared plan.
+- **Secrets** belong in a Key Vault: set `keyVaultName` to a vault in the same resource group, and write `@Microsoft.KeyVault(SecretUri=<address of the secret>)` as the value of a setting. The app gets the right to read the secrets of this vault. The vault has to use Azure role-based access control, and you need the right to assign roles in it. The new right can take a few minutes. If the portal still can't read a secret after that, restart the app.
+
 ## Run it in Docker
 
 Instead of App Service you can use any computer with Docker. [Caddy](https://caddyserver.com) runs in front of the gateway, gets the https certificates and renews them by itself.

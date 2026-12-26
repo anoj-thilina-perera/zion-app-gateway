@@ -17,6 +17,10 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 - An admin key can have a name in the settings, such as `Gateway__AdminKeys__anna`, which the audit log shows.
 - Editing needs a host name for the page (`Gateway:AdminHost`) and a folder for the versions (`Gateway:RoutesFolder`).
 
+**Azure**
+
+- A Bicep template (`infra/main.bicep`) for the web app, its plan, its settings and the right to read a Key Vault.
+
 ## [0.1.0] - 2026-12-26
 
 The first version.
