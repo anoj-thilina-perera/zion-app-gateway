@@ -297,12 +297,13 @@ static async Task WriteErrorPageAsync(HttpContext context, Exception? exception,
         <!doctype html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>{{title}}</title>
+        {{Logo.IconLink}}
         <style>
           :root {
             color-scheme: dark;
             --bg: #18191d; --panel: #252830; --input: #1b1d22; --border: rgba(255,255,255,.14);
             --text: #f3f4f6; --muted: #a1a7b3; --red: #fb7185; --red-bg: rgba(244,63,94,.14); --red-bd: rgba(244,63,94,.3);
-            --btn: #3b82f6; --btn-hover: #2563eb; --shadow: 0 10px 30px rgba(0,0,0,.38);
+            --btn: #2563eb; --btn-hover: #1d4ed8; --shadow: 0 10px 30px rgba(0,0,0,.38);
           }
           @media (prefers-color-scheme: light) {
             :root {
@@ -317,8 +318,6 @@ static async Task WriteErrorPageAsync(HttpContext context, Exception? exception,
           main { width: min(32rem, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 1.75rem; box-shadow: var(--shadow); }
           .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 1rem; }
           .code { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; background: var(--red-bg); border: 1px solid var(--red-bd); color: var(--red); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 600; }
-          .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, #0ea5e9, #4f46e5); display: grid; place-items: center; color: #fff; flex-shrink: 0; }
-          .logo svg { width: 16px; height: 16px; }
           h1 { font-size: 1.3rem; font-weight: 700; margin: 0 0 .4rem; }
           .msg { color: var(--muted); margin: 0 0 1rem; }
           .meta { background: var(--input); border: 1px solid var(--border); border-radius: 10px; padding: .75rem .9rem; display: flex; flex-direction: column; gap: .35rem; font-size: 12.5px; }
@@ -332,7 +331,7 @@ static async Task WriteErrorPageAsync(HttpContext context, Exception? exception,
         <body><main>
           <div class="head">
             <span class="code">HTTP {{statusCode}}</span>
-            <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z"/><path d="M8.5 9h7l-7 6h7"/></svg></div>
+            <img class="logo" src="{{Logo.DataUri}}" alt="" width="30" height="30">
           </div>
           <h1>{{title}}</h1>
           <p class="msg">{{message}}</p>

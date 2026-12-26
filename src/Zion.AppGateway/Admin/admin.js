@@ -33,8 +33,7 @@ function icon(nodes, viewBox) {
   return s;
 }
 function brandLogo(large) {
-  return h("div", { class: large ? "brand-logo lg" : "brand-logo", "aria-hidden": "true" },
-    icon([["path", { d: "M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z" }], ["path", { d: "M8.5 9h7l-7 6h7" }]]));
+  return h("img", { class: large ? "brand-logo lg" : "brand-logo", src: document.getElementById("logo").href, alt: "" });
 }
 const NAV_ICONS = {
   overview: () => icon([["rect", { x: 3, y: 3, width: 7, height: 7, rx: 1 }], ["rect", { x: 14, y: 3, width: 7, height: 7, rx: 1 }], ["rect", { x: 14, y: 14, width: 7, height: 7, rx: 1 }], ["rect", { x: 3, y: 14, width: 7, height: 7, rx: 1 }]]),
@@ -397,7 +396,7 @@ function appView() {
       h("select", { id: "env", "data-focus": "env", onchange: e => { env = e.target.value; render(); } },
         ...ENVS.map(([v, label]) => h("option", { value: v, selected: env === v, text: label })))],
       h("span", { class: "updated" }, h("span", { class: stale ? "dot unhealthy" : "dot healthy", "aria-hidden": "true" }), h("span", { text: "Updated " + fmtTime(updatedAt) })),
-      h("button", { type: "button", "data-focus": "theme", title: theme === "light" ? "Switch to gray dark theme" : "Switch to light theme", onclick: toggleTheme }, themeIcon(), h("span", { text: theme === "light" ? "Dark" : "Light" })),
+      h("button", { type: "button", "data-focus": "theme", title: theme === "light" ? "Switch to dark theme" : "Switch to light theme", onclick: toggleTheme }, themeIcon(), h("span", { text: theme === "light" ? "Dark" : "Light" })),
       h("button", { type: "button", "data-focus": "refresh", onclick: onRefresh }, refreshIcon(), h("span", { text: "Refresh" })),
       key !== null ? editor.lockButton(lock) : null));
   const main = h("main", { id: "main", class: "main" }, ...banners(), viewContent());

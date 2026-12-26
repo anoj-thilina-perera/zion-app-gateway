@@ -25,19 +25,14 @@ public static class StatusPage
         var clusters = lookup.GetClusters().OrderBy(c => c.ClusterId, StringComparer.OrdinalIgnoreCase).ToList();
         var routes = lookup.GetRoutes().OrderBy(r => r.Config.RouteId, StringComparer.OrdinalIgnoreCase).ToList();
 
-        var totalDestinations = clusters.Sum(c => c.DestinationsState.AllDestinations.Count);
-        var healthyDestinations = clusters.Sum(c => c.DestinationsState.AllDestinations.Count(d => Health(d.Health) == DestinationHealth.Healthy));
-        var hasUnhealthy = clusters.Any(c => c.DestinationsState.AllDestinations.Any(d => Health(d.Health) == DestinationHealth.Unhealthy));
-        var overallCss = totalDestinations == 0 || hasUnhealthy ? "bad" : "ok";
-        var overallText = totalDestinations == 0
-            ? "No backends configured"
-            : $"{healthyDestinations} / {totalDestinations} Backends Healthy";
+        var (overallCss, overallText) = Overall(clusters.SelectMany(c => c.DestinationsState.AllDestinations).Select(d => Health(d.Health)).ToList());
 
         var html = new StringBuilder();
         html.Append($$"""
             <!doctype html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
             <title>Gateway status</title>
+            {{Logo.IconLink}}
             <style>
               :root {
                 color-scheme: dark;
@@ -54,7 +49,7 @@ public static class StatusPage
                   color-scheme: light;
                   --bg: #f3f4f6; --panel: #ffffff; --panel-hover: #f9fafb; --subtle: #f3f4f6;
                   --border: #e5e7eb; --border-strong: #d1d5db;
-                  --text: #111827; --muted: #4b5563; --accent: #0284c7;
+                  --text: #111827; --muted: #4b5563; --accent: #0369a1;
                   --ok: #047857; --ok-bg: #ecfdf5; --ok-bd: #a7f3d0;
                   --bad: #be123c; --bad-bg: #fff1f2; --bad-bd: #fecdd3;
                   --unk: #b45309; --unk-bg: #fffbeb; --unk-bd: #fde68a;
@@ -68,8 +63,6 @@ public static class StatusPage
               h2 { font-size: .95rem; font-weight: 600; margin: 0; }
               .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.15rem 1.35rem; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 1rem; }
               .hero-left { display: flex; align-items: center; gap: .85rem; }
-              .logo { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #4f46e5); display: grid; place-items: center; color: #fff; flex-shrink: 0; box-shadow: 0 4px 12px rgba(37,99,235,.25); }
-              .logo svg { width: 20px; height: 20px; }
               .meta-pills { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
               .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
               .pill strong { color: var(--text); font-weight: 600; }
@@ -94,7 +87,7 @@ public static class StatusPage
             <body><main>
             <div class="hero">
               <div class="hero-left">
-                <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z"/><path d="M8.5 9h7l-7 6h7"/></svg></div>
+                <img src="{{Logo.DataUri}}" alt="" width="38" height="38">
                 <div>
                   <h1>Gateway status</h1>
                   <p class="meta">Zion App Gateway live health &amp; routing overview</p>
@@ -371,6 +364,17 @@ public static class StatusPage
         }
 
         return $"{value.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s";
+    }
+
+    /// <summary>A backend that got no request yet is neither healthy nor a problem.</summary>
+    public static (string Css, string Text) Overall(IReadOnlyList<DestinationHealth> backends)
+    {
+        var unhealthy = backends.Count(health => health == DestinationHealth.Unhealthy);
+        var healthy = backends.Count(health => health == DestinationHealth.Healthy);
+        return backends.Count == 0 ? ("", "No backends")
+            : unhealthy > 0 ? ("bad", $"{unhealthy} of {backends.Count} backends unhealthy")
+            : healthy == backends.Count ? ("ok", backends.Count == 1 ? "The backend is healthy" : $"All {healthy} backends healthy")
+            : ("", $"{healthy} of {backends.Count} backends healthy, {backends.Count - healthy} not used yet");
     }
 
     internal static DestinationHealth Health(DestinationHealthState health)

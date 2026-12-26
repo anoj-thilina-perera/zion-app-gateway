@@ -24,7 +24,7 @@ public static class AdminPage
 
     private static readonly Dictionary<string, (string Type, string Text)> Files = new()
     {
-        [""] = ("text/html", Read("admin.html")),
+        [""] = ("text/html", Read("admin.html").Replace("{{logo}}", Logo.DataUri)),
         ["admin.css"] = ("text/css", Read("admin.css")),
         ["admin.js"] = ("text/javascript", Read("admin.js")),
         ["editor.js"] = ("text/javascript", Read("editor.js")),

@@ -399,13 +399,13 @@ public sealed class TokenCheckTests(FakeKeycloak keycloak, BehaviourBackend back
     {
         using var onFactory = Gateway(backend, DevAndQa(keycloak));
         var onBody = await Client(onFactory).GetStringAsync("/gateway/status");
-        Assert.Contains("Token checks: on (2 of", onBody);
+        Assert.Contains("Token checks: <strong>on (2 of", onBody);
         Assert.Contains("<td class=\"ok\">required</td>", onBody);
         Assert.DoesNotContain("not set up", onBody);
 
         using var offFactory = Gateway(backend, new Dictionary<string, string?>(), withProtectedRoutes: false);
         var offBody = await Client(offFactory).GetStringAsync("/gateway/status");
-        Assert.Contains("Token checks: off", offBody);
+        Assert.Contains("Token checks: <strong>off", offBody);
         Assert.Contains("<td class=\"unknown\">none</td>", offBody);
     }
 
