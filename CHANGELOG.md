@@ -4,6 +4,8 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 ### Added
 
 - The MIT licence, and a list of the packages used with their licences. Both are in the zip and in the image.
