@@ -4,6 +4,10 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+### Changed
+
+- Newer versions of the packages used.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

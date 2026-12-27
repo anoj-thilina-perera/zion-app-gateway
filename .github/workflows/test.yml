@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - run: dotnet test -c Release
@@ -32,7 +32,7 @@ jobs:
     env:
       ADMIN_KEY: only-for-this-test
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Settings
         run: |
           echo "DOMAIN=localhost" > docker/.env
@@ -84,7 +84,7 @@ jobs:
       COMPOSE_FILE: docker/compose.yaml:docker/firewall.yaml:.github/firewall-test/compose.yaml
       ADMIN_KEY: only-for-this-test
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Settings
         run: |
           echo "DOMAIN=localhost" > docker/.env
@@ -257,6 +257,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: az bicep build --file infra/main.bicep --stdout > /dev/null
       - run: az bicep build-params --file infra/main.bicepparam --stdout > /dev/null

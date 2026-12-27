@@ -10,6 +10,7 @@ Copyright (c) Microsoft Corporation and .NET Foundation and Contributors
   Azure.Monitor.OpenTelemetry.Exporter
   Microsoft.AspNetCore.Authentication.JwtBearer
   Microsoft.Bcl.AsyncInterfaces
+  Microsoft.Bcl.Cryptography
   Microsoft.Identity.Client
   Microsoft.Identity.Client.Extensions.Msal
   Microsoft.IdentityModel.Abstractions
