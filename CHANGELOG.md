@@ -4,6 +4,12 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+### Changed
+
+- The Docker image is built on Microsoft's Azure Linux image without a shell, instead of Ubuntu. Security scanners reported 22 medium and low problems in Ubuntu packages that the gateway mostly doesn't use. You can't open a shell in the container any more, but the gateway's own commands work as before.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added
