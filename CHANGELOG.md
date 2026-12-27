@@ -4,6 +4,11 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+### Added
+
+- A "Deploy to Azure" button. It makes a web app that runs the Docker image.
+- `Gateway:CreateRoutesFolder` lets the gateway make the folder for the published versions at the start.
+
 ### Changed
 
 - Newer versions of the packages used.

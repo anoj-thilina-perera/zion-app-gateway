@@ -10,7 +10,8 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 LABEL org.opencontainers.image.source="https://github.com/anoj-thilina-perera/zion-app-gateway" \
       org.opencontainers.image.description="A small .NET reverse proxy, built on YARP, for several web apps and APIs behind one address" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version=""
 COPY --from=build /out .
 RUN mkdir -p /data/routes /data/copy && chown $APP_UID:$APP_UID /data /data/routes /data/copy
 USER $APP_UID

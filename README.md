@@ -4,6 +4,10 @@ A small .NET 10 reverse proxy, built on [YARP](https://learn.microsoft.com/aspne
 
 The goal is a free alternative to Azure Application Gateway, API Management and Front Door. Today it covers path and host routing, redirects, mock responses, response caching and CORS rules, and it can spread requests over several backends and send part of the traffic to a new version. It can also check tokens, and API keys with limits per client. Both are off by default and set per route. In Docker, an optional [web application firewall](#web-application-firewall) blocks common attacks; on App Service there is none. On routes without a token check your backends still have to handle sign-in and access themselves.
 
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fanoj-thilina-perera%2Fzion-app-gateway%2Fmain%2Finfra%2Fazuredeploy.json)
+
+The button makes a web app in your own Azure subscription, see [Deploy with the button](#deploy-with-the-button). To look at it on your own computer first, use [the image](#only-the-image).
+
 ## How dev and QA are told apart
 
 | Mode | Example URLs | When to use it |
@@ -396,7 +400,7 @@ dotnet Zion.AppGateway.dll backup-routes <new file>           # saves the versio
 - **All files change together,** and requests that are running aren't cut off.
 - **A version that a gateway refuses:** it keeps the one it has. The log says why, and `/gateway/status` shows the refusal and the version in use.
 - **When the storage is down,** the gateway keeps its routes and looks again. If it starts in that time, or if the published version is broken, it uses its own copy of the last version it used. The copy is in `~/.local/share/zion-app-gateway` on Linux, or in the folder in `Gateway:RoutesCopyFolder`. Without a copy, the gateway doesn't start.
-- **Nothing published yet:** if the folder is empty and there's no copy, the gateway uses the deployed files. A missing folder counts as storage that is down.
+- **Nothing published yet:** if the folder is empty and there's no copy, the gateway uses the deployed files. A missing folder counts as storage that is down. To let the gateway make it at the start, set `Gateway:CreateRoutesFolder` to `true`.
 - **Don't edit a published version.** Publish a new one. The gateway reads a version only once, and never deletes old ones.
 - **Write access:** whoever can write to the folder can change every route. The gateway itself writes to it only when somebody publishes a version on the [admin page](#edit-on-the-page).
 - **App settings** still override values in the files. For an address from `services.json`, use the names of its cluster, for example `ReverseProxy__Clusters__dev-orders-api__Destinations__d1__Address`. This doesn't work on App Service, which [allows only letters, numbers, `.` and `_`](https://learn.microsoft.com/azure/app-service/configure-common) in the name of a setting. Publish a new version there instead, or give a route in the route files a name without a dash.
@@ -518,6 +522,27 @@ The script runs the tests and publishes a Release build. If they don't exist, it
 - If the plan is in another resource group, add `-PlanResourceGroup`.
 - The default region is `southeastasia`. Change it with `-Location`.
 - To send telemetry to Application Insights, see [Monitoring](#monitoring).
+
+### Deploy with the button
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fanoj-thilina-perera%2Fzion-app-gateway%2Fmain%2Finfra%2Fazuredeploy.json)
+
+It opens the Azure portal with a short form, and makes a Linux App Service plan and a web app that runs the [image](#only-the-image). You don't need the .NET SDK or this repo.
+
+1. For the [admin page](#admin-page), make a key first, for example in the Azure Cloud Shell. Keep the key, and put only the hash into the form:
+
+   ```bash
+   key=$(openssl rand -hex 32); echo "Key:  $key"; echo "Hash: $(printf %s "$key" | sha256sum | cut -d' ' -f1)"
+   ```
+
+2. Choose the size of the plan. F1 is free but [only for a trial](#the-free-tier). B1 and higher cost money, also while nobody uses them.
+3. To change routes on the admin page, set "Allow Editing" to true. Do this only for a trial with apps you trust, see [Edit on the page](#edit-on-the-page).
+4. After the deployment, "Outputs" shows the addresses. The first start can take a few minutes, because Azure downloads the image.
+
+- **Your routes** are in `/home/gateway-routes`, which stays when the app restarts or gets a new version. It starts with the example services of this repo, until you publish your own on the admin page.
+- **Updates:** with the version `latest`, a restart can bring a newer gateway. To decide yourself, enter a version such as `0.3.0`.
+- **"SubscriptionIsOverQuotaForSku":** your subscription has no room for this size in that region. Try another region or size.
+- **To remove everything,** delete the web app and its plan, or the whole resource group if you made it only for this.
 
 ### The Free tier
 

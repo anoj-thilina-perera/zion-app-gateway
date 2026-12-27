@@ -284,6 +284,37 @@ public sealed class StoredRoutesTests
     }
 
     [Fact]
+    public async Task A_missing_folder_is_made_when_the_setting_says_so()
+    {
+        using var temp = new TempFolder();
+        await using var backend = await FixedBackend.StartAsync("deployed");
+        WriteDeployed(temp.Dir, backend.Address);
+        var storage = Path.Combine(temp.Dir, "new", "storage");
+        using var factory = new StoredGatewayFactory(temp.Dir, storage, Path.Combine(temp.Dir, "copy"), create: "true");
+
+        var (client, provider) = Start(factory);
+
+        Assert.True(Directory.Exists(storage));
+        Assert.Equal(RoutesFrom.Deployment, provider.State.Routes!.From);
+        await WaitForBodyAsync(client, "/dev/shop/api/x", "deployed");
+    }
+
+    [Fact]
+    public void A_folder_that_cannot_be_made_stops_the_start_naming_it()
+    {
+        using var temp = new TempFolder();
+        var file = Path.Combine(temp.Dir, "file");
+        File.WriteAllText(file, "");
+        var storage = Path.Combine(file, "storage");
+        using var factory = new StoredGatewayFactory(temp.Dir, storage, Path.Combine(temp.Dir, "copy"), create: "true");
+
+        var message = Record.Exception(() => factory.CreateClient())?.ToString();
+
+        Assert.Contains("can't start", message);
+        Assert.Contains(storage, message);
+    }
+
+    [Fact]
     public async Task Storage_renamed_away_warns_once_and_is_read_again_when_it_returns()
     {
         using var temp = new TempFolder();
@@ -313,6 +344,7 @@ public sealed class StoredRoutesTests
 
     [Theory]
     [InlineData("Gateway:RoutesFolder", "relative/path")]
+    [InlineData("Gateway:CreateRoutesFolder", "yes")]
     [InlineData("Gateway:RoutesCheckSeconds", "0")]
     [InlineData("Gateway:RoutesCheckSeconds", "abc")]
     [InlineData("Gateway:RoutesCheckSeconds", "3601")]
@@ -321,7 +353,8 @@ public sealed class StoredRoutesTests
         using var temp = new TempFolder();
         var folder = setting == StoredRoutes.FolderSetting ? value : Path.Combine(temp.Dir, "storage");
         var seconds = setting == StoredRoutes.SecondsSetting ? value : "1";
-        using var factory = new StoredGatewayFactory(temp.Dir, folder, Path.Combine(temp.Dir, "copy"), seconds);
+        using var factory = new StoredGatewayFactory(temp.Dir, folder, Path.Combine(temp.Dir, "copy"), seconds,
+            create: setting == StoredRoutes.CreateSetting ? value : null);
 
         var exception = Record.Exception(() => factory.CreateClient());
 
@@ -492,7 +525,8 @@ public sealed class StoredRoutesTests
         string? routesFolder = null,
         string? copyFolder = null,
         string? checkSeconds = "1",
-        ConcurrentQueue<(LogLevel Level, string Message)>? logs = null) : WebApplicationFactory<Program>
+        ConcurrentQueue<(LogLevel Level, string Message)>? logs = null,
+        string? create = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -500,6 +534,7 @@ public sealed class StoredRoutesTests
             if (routesFolder is not null) builder.UseSetting(StoredRoutes.FolderSetting, routesFolder);
             if (copyFolder is not null) builder.UseSetting(StoredRoutes.CopySetting, copyFolder);
             if (checkSeconds is not null) builder.UseSetting(StoredRoutes.SecondsSetting, checkSeconds);
+            if (create is not null) builder.UseSetting(StoredRoutes.CreateSetting, create);
             if (logs is not null) builder.ConfigureLogging(l => l.AddProvider(new CollectingLoggerProvider(logs)));
         }
     }

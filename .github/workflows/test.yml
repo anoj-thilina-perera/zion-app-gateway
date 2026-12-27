@@ -260,3 +260,5 @@ jobs:
       - uses: actions/checkout@v7
       - run: az bicep build --file infra/main.bicep --stdout > /dev/null
       - run: az bicep build-params --file infra/main.bicepparam --stdout > /dev/null
+      # The template of the "Deploy to Azure" button.
+      - run: jq -e ".resources | length == 2" infra/azuredeploy.json

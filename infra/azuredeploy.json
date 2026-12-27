@@ -1,0 +1,147 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Zion App Gateway from its Docker image, for the \"Deploy to Azure\" button. See the README."
+  },
+  "parameters": {
+    "appName": {
+      "type": "string",
+      "defaultValue": "[concat('gateway-', uniqueString(resourceGroup().id))]",
+      "minLength": 2,
+      "maxLength": 60,
+      "metadata": {
+        "description": "Name of the web app. It becomes the address, https://<name>.azurewebsites.net, so nobody else may use it already."
+      }
+    },
+    "planSku": {
+      "type": "string",
+      "defaultValue": "F1",
+      "allowedValues": [
+        "F1",
+        "B1",
+        "B2",
+        "B3",
+        "S1",
+        "P0v3",
+        "P1v3"
+      ],
+      "metadata": {
+        "description": "Size of the App Service plan. F1 is free but only for a trial: it stops when nobody uses it. B1 and higher cost money, also while nobody uses them."
+      }
+    },
+    "adminKeyHash": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Hash of your key for the admin page: 64 characters. The README shows how to make both. Leave it empty to keep the admin page off."
+      }
+    },
+    "allowEditing": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Allow changes on the admin page. It shares its address with the apps behind the gateway, so a hijacked app could use your key. Only for a trial with apps you trust."
+      }
+    },
+    "version": {
+      "type": "string",
+      "defaultValue": "latest",
+      "metadata": {
+        "description": "Version of the gateway, such as 0.3.0. \"latest\" can change whenever the app restarts."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region of the web app and its plan."
+      }
+    }
+  },
+  "variables": {
+    "planName": "[concat(parameters('appName'), '-plan')]",
+    "settings": [
+      {
+        "name": "WEBSITES_PORT",
+        "value": "8080"
+      },
+      {
+        "name": "WEBSITES_ENABLE_APP_SERVICE_STORAGE",
+        "value": "true"
+      },
+      {
+        "name": "Gateway__RoutesFolder",
+        "value": "/home/gateway-routes"
+      },
+      {
+        "name": "Gateway__CreateRoutesFolder",
+        "value": "true"
+      },
+      {
+        "name": "Gateway__RoutesCopyFolder",
+        "value": "/data/copy"
+      },
+      {
+        "name": "Gateway__EditOnSharedHost",
+        "value": "[if(parameters('allowEditing'), 'true', 'false')]"
+      }
+    ],
+    "key": [
+      {
+        "name": "Gateway__AdminKeys__admin",
+        "value": "[parameters('adminKeyHash')]"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Web/serverfarms",
+      "apiVersion": "2023-12-01",
+      "name": "[variables('planName')]",
+      "location": "[parameters('location')]",
+      "kind": "linux",
+      "sku": {
+        "name": "[parameters('planSku')]"
+      },
+      "properties": {
+        "reserved": true
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2023-12-01",
+      "name": "[parameters('appName')]",
+      "location": "[parameters('location')]",
+      "kind": "app,linux,container",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
+      ],
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+        "httpsOnly": true,
+        "siteConfig": {
+          "linuxFxVersion": "[concat('DOCKER|ghcr.io/anoj-thilina-perera/zion-app-gateway:', parameters('version'))]",
+          "alwaysOn": "[not(equals(parameters('planSku'), 'F1'))]",
+          "webSocketsEnabled": true,
+          "http20Enabled": true,
+          "minTlsVersion": "1.2",
+          "scmMinTlsVersion": "1.2",
+          "ftpsState": "Disabled",
+          "healthCheckPath": "/healthz",
+          "appSettings": "[if(empty(parameters('adminKeyHash')), variables('settings'), concat(variables('settings'), variables('key')))]"
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "health": {
+      "type": "string",
+      "value": "[concat('https://', reference(resourceId('Microsoft.Web/sites', parameters('appName'))).defaultHostName, '/healthz')]"
+    },
+    "adminPage": {
+      "type": "string",
+      "value": "[concat('https://', reference(resourceId('Microsoft.Web/sites', parameters('appName'))).defaultHostName, '/gateway/admin')]"
+    }
+  }
+}

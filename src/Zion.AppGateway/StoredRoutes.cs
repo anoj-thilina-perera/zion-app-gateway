@@ -42,6 +42,8 @@ public sealed record LoadedRoutes(
 public sealed class StoredRoutes : ConfigurationProvider, IConfigurationSource
 {
     public const string FolderSetting = "Gateway:RoutesFolder";
+    /// <summary>For a new installation where nobody can make the folder by hand, such as an image on App Service.</summary>
+    public const string CreateSetting = "Gateway:CreateRoutesFolder";
     public const string CopySetting = "Gateway:RoutesCopyFolder";
     public const string SecondsSetting = "Gateway:RoutesCheckSeconds";
 
@@ -50,15 +52,17 @@ public sealed class StoredRoutes : ConfigurationProvider, IConfigurationSource
 
     private readonly RoutesCopy? _copy;
     private readonly string _deployment;
+    private readonly bool _create;
     private readonly object _refreshing = new();
     private string? _seen;
 
-    private StoredRoutes(RouteStore store, RoutesCopy? copy, TimeSpan interval, string deployment)
+    private StoredRoutes(RouteStore store, RoutesCopy? copy, TimeSpan interval, string deployment, bool create)
     {
         Store = store;
         Interval = interval;
         _copy = copy;
         _deployment = deployment;
+        _create = create;
         Loaded = new LoadedRoutes(RoutesFrom.Storage, null, new Dictionary<string, byte[]>(), Data, []);
     }
 
@@ -86,9 +90,15 @@ public sealed class StoredRoutes : ConfigurationProvider, IConfigurationSource
             throw new InvalidOperationException($"{SecondsSetting} is '{seconds}'. Use a whole number from 1 to 3600.");
         }
 
+        var create = false;
+        if (configuration[CreateSetting] is { Length: > 0 } yesOrNo && !bool.TryParse(yesOrNo, out create))
+        {
+            throw new InvalidOperationException($"{CreateSetting} is '{yesOrNo}'. Use true or false.");
+        }
+
         var copy = Folder(configuration, CopySetting) ?? DefaultCopy(folder);
         return new StoredRoutes(
-            new RouteStore(folder), copy is null ? null : new RoutesCopy(copy), TimeSpan.FromSeconds(interval), environment.ContentRootPath);
+            new RouteStore(folder), copy is null ? null : new RoutesCopy(copy), TimeSpan.FromSeconds(interval), environment.ContentRootPath, create);
     }
 
     public IConfigurationProvider Build(IConfigurationBuilder builder) => this;
@@ -98,7 +108,15 @@ public sealed class StoredRoutes : ConfigurationProvider, IConfigurationSource
     {
         try
         {
-            var first = Task.Run(() => Store.Current() is { } version ? FromStorage(version) : null);
+            var first = Task.Run(() =>
+            {
+                if (_create)
+                {
+                    Directory.CreateDirectory(Store.Folder);
+                }
+
+                return Store.Current() is { } version ? FromStorage(version) : null;
+            });
             if (!first.Wait(Patience))
             {
                 throw new TimeoutException($"{Store.Folder} didn't answer within {Patience.TotalSeconds:0} seconds.");
