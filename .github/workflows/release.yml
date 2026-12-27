@@ -52,6 +52,7 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
+      DOCKERHUB_USER: ziontechsl
     steps:
       - uses: actions/checkout@v7
       - name: Build
@@ -65,10 +66,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:$version"
-          # A pre-release never becomes "latest".
-          case "$version" in *-*) exit 0 ;; esac
-          docker tag "$IMAGE:$version" "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          .github/push-image.sh "$IMAGE" "$IMAGE"
+      # Needs the secret DOCKERHUB_TOKEN, an access token of the Docker Hub account. A copy without it only skips this.
+      - name: Publish on Docker Hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::warning::Not published on Docker Hub, because the secret DOCKERHUB_TOKEN is missing."
+            exit 0
+          fi
+          echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin
+          .github/push-image.sh "$IMAGE" "$DOCKERHUB_USER/zion-app-gateway"

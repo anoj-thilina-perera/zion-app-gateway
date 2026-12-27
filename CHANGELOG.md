@@ -4,9 +4,12 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
 ### Added
 
 - A "Deploy to Azure" button. It makes a web app that runs the Docker image.
+- The Docker image is also on Docker Hub: `ziontechsl/zion-app-gateway`.
 - `Gateway:CreateRoutesFolder` lets the gateway make the folder for the published versions at the start.
 
 ### Changed

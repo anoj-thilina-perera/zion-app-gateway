@@ -595,13 +595,13 @@ You need Docker with Compose 2.24 or newer, a DNS name that points to the comput
 
 ### Only the image
 
-Every release is also an image in GitHub's registry. To have a quick look, without https:
+Every release is also an image, in GitHub's registry and on [Docker Hub](https://hub.docker.com/r/ziontechsl/zion-app-gateway) as `ziontechsl/zion-app-gateway`. Both are the same. To have a quick look, without https:
 
 ```bash
 docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/anoj-thilina-perera/zion-app-gateway:latest
 ```
 
-Then open `http://localhost:8080/healthz`. It holds the example services of this repo. For real use, put a proxy with https in front of it, as the Compose file above does, and use a version such as `:0.2.0` instead of `:latest`, so an update comes only when you want it.
+Then open `http://localhost:8080/healthz`. It holds the example services of this repo. For real use, put a proxy with https in front of it, as the Compose file above does, and use a version such as `:0.3.0` instead of `:latest`, so an update comes only when you want it.
 
 ### Web application firewall
 
@@ -769,11 +769,13 @@ This stops a route from sending requests to an internal address by mistake, or t
 3. When both are in `main`, add the tag there and push it:
 
    ```bash
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag v0.4.0
+   git push origin v0.4.0
    ```
 
-GitHub then checks that the three versions match, runs the tests and creates a release with a zip of the built gateway. After that it publishes the same version as a [Docker image](#only-the-image). To run it, unzip it and start `dotnet Zion.AppGateway.dll`. A version such as `v0.2.0-beta.1` becomes a pre-release.
+GitHub then checks that the three versions match, runs the tests and creates a release with a zip of the built gateway. After that it publishes the same version as a [Docker image](#only-the-image). To run the zip, unpack it and start `dotnet Zion.AppGateway.dll`. A version such as `v0.4.0-beta.1` becomes a pre-release.
+
+For Docker Hub, the repo needs the secret `DOCKERHUB_TOKEN`: an access token of the account in `release.yml`, with the permission to read and write. Without it, that step is skipped with a warning.
 
 ## Before you use it in production
 
