@@ -744,3 +744,7 @@ GitHub then checks that the three versions match, runs the tests and creates a r
 
 - **Lock down the backends.** Anyone who knows a backend's address can still call it directly. Use VNet integration on the gateway and access restrictions on the backends. Outbound IP rules aren't enough, because every app on the same App Service plan shares the same outbound IPs. Then add the private ones to the [allowed backends](#allowed-backends).
 - **Set `Gateway:TrustedProxies`** if the gateway runs somewhere other than App Service (see above).
+
+## Licence
+
+[MIT](LICENSE). You may use, change and share the gateway, also commercially, as long as the licence text stays with it. It comes without a warranty.
