@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      COMPOSE_FILE: docker/compose.yaml:.github/test-ports.yaml
       ADMIN_KEY: only-for-this-test
     steps:
       - uses: actions/checkout@v7
@@ -37,17 +38,7 @@ jobs:
         run: |
           echo "DOMAIN=localhost" > docker/.env
           echo "Gateway__AdminKeys__0=$(printf %s "$ADMIN_KEY" | sha256sum | cut -d' ' -f1)" > docker/gateway.env
-      # Downloads sometimes fail for a moment, so only this step tries again.
-      - name: Download and build
-        run: |
-          for try in 1 2 3; do
-            docker compose -f docker/compose.yaml pull --ignore-buildable \
-              && docker compose -f docker/compose.yaml build && exit 0
-            sleep 10
-          done
-          exit 1
-      - name: Start
-        run: docker compose -f docker/compose.yaml up -d
+      - run: docker compose up -d --build
 
       - name: It answers on https
         run: curl -fsSk --retry 30 --retry-delay 2 --retry-all-errors https://localhost/healthz
@@ -62,11 +53,11 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' -H "X-Admin-Key: $ADMIN_KEY" https://localhost/gateway/admin/data)" = 200
 
       - name: The gateway isn't root
-        run: test "$(docker compose -f docker/compose.yaml exec -T gateway id -u)" -gt 0
+        run: test "$(docker compose exec -T gateway id -u)" -gt 0
 
       - name: A published version is used without a restart
         run: |
-          docker compose -f docker/compose.yaml run --rm -T -v "$PWD/src/Zion.AppGateway:/new:ro" gateway publish-routes /new "Test"
+          docker compose run --rm -T -v "$PWD/src/Zion.AppGateway:/new:ro" gateway publish-routes /new "Test"
           for i in $(seq 15); do
             if curl -sk https://localhost/gateway/status | grep "version 0001"; then exit 0; fi
             sleep 2
@@ -74,14 +65,14 @@ jobs:
           exit 1
 
       - if: failure()
-        run: docker compose -f docker/compose.yaml logs
+        run: docker compose logs
 
   # The same stack with the firewall in front and an echo backend, to test the rules.
   firewall:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      COMPOSE_FILE: docker/compose.yaml:docker/firewall.yaml:.github/firewall-test/compose.yaml
+      COMPOSE_FILE: docker/compose.yaml:docker/firewall.yaml:.github/firewall-test/compose.yaml:.github/test-ports.yaml
       ADMIN_KEY: only-for-this-test
     steps:
       - uses: actions/checkout@v7

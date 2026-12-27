@@ -1,0 +1,7 @@
+# Only for the tests on GitHub. Some of its computers use port 443 on 127.0.0.2 themselves, and Docker then can't
+# open it on all addresses: https://github.com/actions/runner-images/issues/15496
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
