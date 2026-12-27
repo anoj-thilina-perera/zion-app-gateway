@@ -41,3 +41,34 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --notes "$(.github/release.sh notes "$version")" \
             --verify-tag "${extra[@]}"
+
+  # The same version as a Docker image, in GitHub's own registry.
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: docker build --pull -t "$IMAGE:${GITHUB_REF_NAME#v}" .
+      - name: It starts and answers
+        run: |
+          docker run -d --name gateway -p 8080:8080 "$IMAGE:${GITHUB_REF_NAME#v}"
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz || { docker logs gateway; exit 1; }
+          docker exec gateway test -s LICENSE -a -s THIRD-PARTY-NOTICES.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$version"
+          # A pre-release never becomes "latest".
+          case "$version" in *-*) exit 0 ;; esac
+          docker tag "$IMAGE:$version" "$IMAGE:latest"
+          docker push "$IMAGE:latest"

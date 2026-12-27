@@ -6,7 +6,8 @@ What changed for people who use the gateway. Versions follow [Semantic Versionin
 
 ### Added
 
-- The MIT licence.
+- The MIT licence, and a list of the packages used with their licences. Both are in the zip and in the image.
+- Every release is also a Docker image: `ghcr.io/anoj-thilina-perera/zion-app-gateway`.
 - `Gateway:EditOnSharedHost` allows editing on the admin page without a host name of its own, for a trial on the Free plan. It's off by default, and the page shows a warning while it's on.
 - The admin page has a light theme. It follows the computer's setting until you choose one with the button.
 - A logo, and a new look for the admin page, the status page and the error page. The status page says at the top how many backends are healthy.

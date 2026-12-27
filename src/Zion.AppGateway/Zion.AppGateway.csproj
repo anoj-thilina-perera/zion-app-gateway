@@ -11,6 +11,11 @@
     <EmbeddedResource Include="Admin\*" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- The licences go along with every copy: the zip, the image and a deployment. -->
+  <ItemGroup>
+    <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.5" />

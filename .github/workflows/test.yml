@@ -37,7 +37,17 @@ jobs:
         run: |
           echo "DOMAIN=localhost" > docker/.env
           echo "Gateway__AdminKeys__0=$(printf %s "$ADMIN_KEY" | sha256sum | cut -d' ' -f1)" > docker/gateway.env
-      - run: docker compose -f docker/compose.yaml up -d --build
+      # Downloads sometimes fail for a moment, so only this step tries again.
+      - name: Download and build
+        run: |
+          for try in 1 2 3; do
+            docker compose -f docker/compose.yaml pull --ignore-buildable \
+              && docker compose -f docker/compose.yaml build && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Start
+        run: docker compose -f docker/compose.yaml up -d
 
       - name: It answers on https
         run: curl -fsSk --retry 30 --retry-delay 2 --retry-all-errors https://localhost/healthz

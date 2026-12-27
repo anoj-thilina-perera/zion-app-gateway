@@ -568,6 +568,16 @@ You need Docker with Compose 2.24 or newer, a DNS name that points to the comput
 - **Back up** the volume `zion-app-gateway_gateway-data`, which has the published versions, and the two files with your settings.
 - **Don't publish the gateway's own port 8080.** It speaks only http, so keys and tokens would be readable on the way.
 
+### Only the image
+
+Every release is also an image in GitHub's registry. To have a quick look, without https:
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/anoj-thilina-perera/zion-app-gateway:latest
+```
+
+Then open `http://localhost:8080/healthz`. It holds the example services of this repo. For real use, put a proxy with https in front of it, as the Compose file above does, and use a version such as `:0.2.0` instead of `:latest`, so an update comes only when you want it.
+
 ### Web application firewall
 
 A firewall between Caddy and the gateway blocks common attacks, such as SQL injection and scripts in a request, before they reach a backend. It's [Coraza](https://coraza.io) with the rules of the [OWASP Core Rule Set](https://coreruleset.org). It's optional, and only for Docker: a gateway on App Service doesn't have it.
@@ -738,7 +748,7 @@ This stops a route from sending requests to an internal address by mistake, or t
    git push origin v0.2.0
    ```
 
-GitHub then checks that the three versions match, runs the tests and creates a release with a zip of the built gateway. To run it, unzip it and start `dotnet Zion.AppGateway.dll`. A version such as `v0.2.0-beta.1` becomes a pre-release.
+GitHub then checks that the three versions match, runs the tests and creates a release with a zip of the built gateway. After that it publishes the same version as a [Docker image](#only-the-image). To run it, unzip it and start `dotnet Zion.AppGateway.dll`. A version such as `v0.2.0-beta.1` becomes a pre-release.
 
 ## Before you use it in production
 
